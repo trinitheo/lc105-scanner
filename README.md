@@ -1,4 +1,9 @@
-# lc105-scanner
+# Rocinante OS
+
+The software side of Karl's 1999 Land Cruiser: a phone app with a 3D dashboard, plus a laptop
+tool and an MCP server for AI agents. (It started as `lc105-scanner`; the repo, the Python
+package and the `lc105` command keep that short name.)
+
 
 Read the engine computer of a **1999 Toyota Land Cruiser 105 (1FZ-FE)** from a laptop with a
 cheap Bluetooth ELM327, and let an AI agent (Claude Code) do the reading and the explaining.
@@ -49,7 +54,7 @@ Put the connection and `--json` before the command: `python -m lc105 --port COM5
 `android/` is the same scanner as an Android app: a 3D model of the truck that drives, idles or
 sits parked to match it (speed from the phone's GPS, since P0500 hides it from the ECU), live readings with the two faults flagged,
 fault codes with meanings, freeze frame, clear (asks first, refuses with the engine running),
-drive logs to `Downloads/LC105` with a summary, and the demo truck. GitHub builds the APK on
+drive logs to `Downloads/Rocinante` with a summary, and the demo truck. GitHub builds the APK on
 every push to `main` and puts it under Releases. Details: [android/README.md](android/README.md).
 
 ## With Claude Code

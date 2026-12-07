@@ -77,7 +77,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * LC105 Scanner: live readings, fault codes and drive logs for Karl's 1999 Land Cruiser
+ * Rocinante OS: live readings, fault codes and drive logs for Karl's 1999 Land Cruiser
  * (1FZ-FE, K-line). Read-only apart from "Clear codes", which asks first and refuses while
  * the engine is turning. All adapter work happens on one background thread.
  */
@@ -247,7 +247,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(BG);
         root.setPadding(dp(12), dp(12), dp(12), dp(8));
 
-        TextView title = text("LC105 Scanner", 22, TEXT);
+        TextView title = text("Rocinante OS", 22, TEXT);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(title);
         TextView sub = text("1999 Land Cruiser · 1FZ-FE · K-line", 13, DIM);
@@ -902,7 +902,7 @@ public class MainActivity extends Activity {
             return;
         }
         ClipboardManager cm = getSystemService(ClipboardManager.class);
-        cm.setPrimaryClip(ClipData.newPlainText("LC105 adapter trace", sb.toString()));
+        cm.setPrimaryClip(ClipData.newPlainText("Rocinante OS adapter trace", sb.toString()));
         toast("Adapter trace copied (" + trace.size() + " exchanges). Paste it to Claude.");
     }
 
@@ -922,14 +922,14 @@ public class MainActivity extends Activity {
                 ContentValues v = new ContentValues();
                 v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
                 v.put(MediaStore.MediaColumns.MIME_TYPE, "text/csv");
-                v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/LC105");
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Rocinante");
                 ContentResolver cr = getContentResolver();
                 logUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
                 if (logUri == null) {
                     throw new IOException("Android would not create the file.");
                 }
                 os = cr.openOutputStream(logUri);
-                logPlace = "Downloads/LC105/" + name;
+                logPlace = "Downloads/Rocinante/" + name;
             } else {
                 File dir = new File(getExternalFilesDir(null), "logs");
                 if (!dir.isDirectory() && !dir.mkdirs()) {

@@ -118,7 +118,7 @@ class Truck:
 
 
 def build(truck: Truck) -> _Server:
-    server = _Server(name="land-cruiser", instructions=INSTRUCTIONS)
+    server = _Server(name="rocinante-os", instructions=INSTRUCTIONS)
 
     def tool(read_only: bool = True):
         kwargs = {}

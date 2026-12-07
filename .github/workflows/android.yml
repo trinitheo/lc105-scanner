@@ -44,21 +44,21 @@ jobs:
           ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
       - name: Name the APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk lc105-scanner.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk rocinante-os.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: lc105-scanner-apk
-          path: android/lc105-scanner.apk
+          name: rocinante-os-apk
+          path: android/rocinante-os.apk
 
       - name: Publish as a release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-${{ github.run_number }}
-          name: LC105 Scanner (build ${{ github.run_number }})
-          files: android/lc105-scanner.apk
+          name: Rocinante OS (build ${{ github.run_number }})
+          files: android/rocinante-os.apk
           body: |
-            On the phone: open this page, tap lc105-scanner.apk, then open the download.
+            On the phone: open this page, tap rocinante-os.apk, then open the download.
             Android asks once to allow installs from your browser; allow it.
             Every build is signed with the same key, so a new one installs over the old one.
 

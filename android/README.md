@@ -1,4 +1,4 @@
-# LC105 Scanner for Android
+# Rocinante OS (Android app)
 
 The same scanner as the desktop `lc105` tool, as a phone app. It talks to the
 truck's Bluetooth ELM327 adapter (the one that shows up as **OBDII**).
@@ -18,7 +18,7 @@ truck's Bluetooth ELM327 adapter (the one that shows up as **OBDII**).
   (13 FF 00), explains each one from the 1FZ-FE manual, reads the freeze frame,
   and clears codes after asking. It refuses to clear while the engine is turning.
   "Copy adapter trace" copies every command and reply, to paste to Claude.
-- **Log**: records a drive to `Downloads/LC105/drive_….csv` (same format as the
+- **Log**: records a drive to `Downloads/Rocinante/drive_….csv` (same format as the
   desktop tool) and summarises it when you stop: warm-up, idle, battery, fuel
   used, and how often each fault showed up. It can also summarise an older log.
 - **Demo truck**: try everything at a desk, no truck needed.
@@ -52,7 +52,7 @@ time. Don't use the phone while driving.
 
 **GitHub (no setup):** pushing to `main` runs `.github/workflows/android.yml`,
 which runs the tests, builds the APK and publishes it under the repository's
-Releases. Open the latest release on the phone and tap `lc105-scanner.apk`.
+Releases. Open the latest release on the phone and tap `rocinante-os.apk`.
 
 **Android Studio:** open this `android` folder, let it sync, then
 Build > Build App Bundle(s) / APK(s) > Build APK(s). Or from a terminal:

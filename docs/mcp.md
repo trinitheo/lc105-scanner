@@ -38,7 +38,7 @@ Settings → Developer → Edit Config opens `%APPDATA%\Claude\claude_desktop_co
 ```json
 {
   "mcpServers": {
-    "land-cruiser": {
+    "rocinante-os": {
       "command": "C:\\Users\\Karl\\lc105-scanner\\.venv\\Scripts\\python.exe",
       "args": ["-m", "lc105.mcp_server", "--port", "COM5",
                "--logs", "C:\\Users\\Karl\\lc105-scanner\\logs"]

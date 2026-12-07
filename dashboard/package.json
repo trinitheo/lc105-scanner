@@ -1,7 +1,7 @@
 {
   "name": "lc105-dashboard",
   "private": true,
-  "description": "3D dashboard for the LC105 scanner app (Android WebView).",
+  "description": "3D dashboard for the Rocinante OS app (Android WebView).",
   "scripts": {
     "build": "esbuild src/dash.js --bundle --format=iife --minify --target=es2019 --outfile=../android/app/src/main/assets/dash/dash.js && cp src/index.html ../android/app/src/main/assets/dash/index.html"
   },

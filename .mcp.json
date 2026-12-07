@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "land-cruiser": {
+    "rocinante-os": {
       "command": "python",
       "args": ["-m", "lc105.mcp_server"]
     }

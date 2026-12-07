@@ -1,6 +1,7 @@
-# CLAUDE.md: lc105-scanner
+# CLAUDE.md: Rocinante OS (repo lc105-scanner)
 
-You are helping Karl read the engine computer of his 1999 Toyota Land Cruiser 105 through a
+The project and its phone app are called **Rocinante OS**; the repo, the Python package and the
+`lc105` command keep the old short name. You are helping Karl read the engine computer of his 1999 Toyota Land Cruiser 105 through a
 Bluetooth ELM327 adapter, using this repo's Python tool. Read this first, then the playbook in
 `.claude/skills/` that fits the task.
 
