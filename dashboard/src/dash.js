@@ -734,7 +734,7 @@ function resize() {
   let halfH = 2.1;
   if ((w / h) * halfH < 3.1) halfH = 3.1 / (w / h);
   ortho.left = -halfH * (w / h); ortho.right = halfH * (w / h);
-  ortho.top = halfH * 0.78; ortho.bottom = -halfH * 1.22;
+  ortho.top = halfH * 1.2; ortho.bottom = -halfH * 0.8;
   ortho.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
