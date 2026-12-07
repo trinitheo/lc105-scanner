@@ -1,0 +1,67 @@
+"""Decoding tests using real replies from the truck (Car Scanner logs, Jul 2025 to Nov 2026)."""
+from lc105 import dtc, pids
+from lc105.kwp import build_frame, parse_line
+from lc105.safety import check_raw
+
+
+def test_supported_mask_from_real_reply():
+    f = parse_line("86F11341009E3E800027")
+    assert f.source == 0x13 and f.target == 0xF1 and f.checksum_ok
+    assert f.data[:2] == bytes([0x41, 0x00])
+    assert pids.supported_from_mask(f.data[2:6]) == {0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x11}
+
+
+def test_live_values_from_real_replies():
+    def val(line):
+        f = parse_line(line)
+        assert f.checksum_ok
+        p = pids.PIDS[f.data[1]]
+        return p.decode(f.data[2:])
+
+    assert val("83F113410B6336") == 99      # MAP, key on engine off
+    assert val("83F113410B1BEE") == 27      # MAP at idle
+    assert val("83F11341057A47") == 82      # coolant warm
+    assert val("84F113410C0A4120") == 656   # idle rpm
+    assert val("83F113410E8A60") == 5.0     # timing at idle
+    assert val("83F113410600CE") is None    # fuel trim: no O2 sensor
+
+
+def test_monitor_status_single_byte():
+    f = parse_line("83F1134101824B")
+    assert pids.decode_monitor_status(f.data[2:]) == {"mil_on": True, "dtc_count": 2}
+
+
+def test_codes_from_real_kwp_replies():
+    raw = b""
+    for line in ["87F1135301101300131025", "87F1135313200000000011"]:
+        f = parse_line(line)
+        assert f.checksum_ok and f.data[0] == 0x53
+        raw += f.data[1:]
+    assert dtc.decode_list(raw) == ["P0110", "P1300", "P1310", "P1320"]
+    assert dtc.decode_list(parse_line("87F11353050000000000E3").data[1:]) == ["P0500"]
+    assert dtc.decode_list(parse_line("87F11353000000000000DE").data[1:]) == []
+
+
+def test_build_frame_round_trip():
+    assert build_frame(bytes.fromhex("41009E3E8000")) == "86F11341009E3E800027"
+
+
+def test_bad_checksum_flagged():
+    assert parse_line("83F113410B6337").checksum_ok is False
+
+
+def test_fuel_estimate_idle_is_sane():
+    lph = pids.fuel_rate_lph(rpm=650, map_kpa=27, iat_c=35)
+    assert 1.0 < lph < 3.0
+    # IAT dropout falls back to a sensible temperature instead of -40
+    assert pids.fuel_rate_lph(650, 27, -40) == pids.fuel_rate_lph(650, 27, pids.FALLBACK_IAT_C)
+
+
+def test_raw_allowlist():
+    assert check_raw("010C") is None
+    assert check_raw("13FF00") is None
+    assert check_raw("ATRV") is None
+    assert check_raw("04") is not None        # clear codes: use the clear command
+    assert check_raw("14FF00") is not None
+    assert check_raw("3101") is not None      # routines
+    assert check_raw("ATPP0ESV7F") is not None

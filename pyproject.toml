@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lc105-scanner"
+version = "0.3.0"
+description = "Read a 1999 Land Cruiser 105 (1FZ-FE) engine computer through an ELM327, with an MCP server for AI agents"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = ["pyserial>=3.5", "mcp>=1.10"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+lc105 = "lc105.cli:main"
+lc105-mcp = "lc105.mcp_server:main"
+
+[tool.setuptools]
+packages = ["lc105"]

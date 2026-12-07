@@ -1,0 +1,221 @@
+package com.trinitheo.lc105.core;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import java.io.IOException;
+import java.io.StringReader;
+import java.io.StringWriter;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.Test;
+
+/** Decoding checked against frames the truck actually sent (Car Scanner logs). */
+public class CoreTest {
+
+    @Test
+    public void supportedPidMaskFromTheTruck() {
+        Kwp.Frame f = Kwp.parseLine("86F11341009E3E800027");
+        assertNotNull(f);
+        assertEquals(Boolean.TRUE, f.checksumOk);
+        assertEquals(0x13, f.source);
+        Set<Integer> s = Pids.supportedFromMask(f.data, 2);
+        for (int p : new int[]{0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x11}) {
+            assertTrue(String.format("PID %02X", p), s.contains(p));
+        }
+        assertEquals(11, s.size());
+    }
+
+    @Test
+    public void badChecksumIsDropped() {
+        List<Kwp.Frame> ok = Kwp.parse(Arrays.asList("86F11341009E3E800027"));
+        List<Kwp.Frame> bad = Kwp.parse(Arrays.asList("86F11341009E3E800028"));
+        assertEquals(1, ok.size());
+        assertEquals(0, bad.size());
+    }
+
+    @Test
+    public void headersOffStillDecodes() {
+        Kwp.Frame f = Kwp.parseLine("410C0BB8");
+        assertEquals(-1, f.source);
+        assertEquals(750.0, Pids.decode(0x0C, f.data, 2), 0.01);
+    }
+
+    @Test
+    public void faultCodesFromTheTruck() {
+        List<Kwp.Frame> frames = Kwp.parse(Arrays.asList(
+                "87F1135301101300131025", "87F1135313200000000011"));
+        assertEquals(2, frames.size());
+        StringBuilder raw = new StringBuilder();
+        for (Kwp.Frame f : frames) {
+            raw.append(Kwp.toHex(Arrays.copyOfRange(f.data, 1, f.length())));
+        }
+        assertEquals(Arrays.asList("P0110", "P1300", "P1310", "P1320"), Dtc.decodeList(Kwp.hex(raw.toString()), 0));
+
+        Kwp.Frame p0500 = Kwp.parseLine("87F11353050000000000E3");
+        assertEquals(Boolean.TRUE, p0500.checksumOk);
+        assertEquals(Arrays.asList("P0500"), Dtc.decodeList(p0500.data, 1));
+    }
+
+    @Test
+    public void dtcRoundTripAndMeaning() {
+        for (String c : new String[]{"P0110", "P0500", "P1335", "C1234", "B0001", "U0100"}) {
+            byte[] b = Dtc.encode(c);
+            assertEquals(c, Dtc.decode(b[0] & 0xFF, b[1] & 0xFF));
+        }
+        assertTrue(Dtc.describe("P0500").known);
+        assertTrue(Dtc.describe("P0110").check.contains("Y-B"));
+        assertFalse(Dtc.describe("P0171").known);
+        assertNull(Dtc.decode(0, 0));
+    }
+
+    @Test
+    public void pidDecoding() {
+        byte[] d = Kwp.hex("41057E");
+        assertEquals(86.0, Pids.decode(0x05, d, 2), 0.01);
+        assertEquals(30.0, Pids.decode(0x0B, Kwp.hex("410B1E"), 2), 0.01);
+        assertEquals(10.0, Pids.decode(0x0E, Kwp.hex("410E94"), 2), 0.01);
+        assertEquals(11.8, Pids.decode(0x11, Kwp.hex("41111E"), 2), 0.01);
+        assertNull("fuel trim is n/a with no O2 sensors", Pids.decode(0x06, Kwp.hex("410600"), 2));
+        assertNull(Pids.decode(0x0C, Kwp.hex("410C0B"), 2));
+    }
+
+    @Test
+    public void fuelEstimate() {
+        assertNull(Pids.fuelRateLph(0.0, 30.0, 30.0));
+        double idle = Pids.fuelRateLph(700.0, 30.0, 30.0);
+        assertTrue("idle " + idle, idle > 1.0 && idle < 3.0);
+        assertEquals(Pids.fuelRateLph(2000.0, 60.0, 30.0), Pids.fuelRateLph(2000.0, 60.0, -40.0));
+        assertTrue(Pids.iatIsFault(-40.0));
+        assertTrue(Pids.iatIsFault(140.0));
+        assertFalse(Pids.iatIsFault(35.0));
+    }
+
+    @Test
+    public void elmStripsEchoAndBusInit() throws IOException {
+        Link l = new FakeLink("010C1\rSEARCHING...\rBUS INIT: ...OK\r84F113410C0BB898\r\r>");
+        List<String> lines = new Elm(l).send("010C1");
+        assertEquals(1, lines.size());
+        try {
+            new Elm(new FakeLink("BUS INIT: ...ERROR\r\r>")).send("0100");
+            fail("expected BusInitException");
+        } catch (Elm.BusInitException expected) {
+            assertTrue(expected.getMessage().contains("ignition"));
+        }
+    }
+
+    private Scanner demoScanner(DemoLink link) {
+        Scanner s = new Scanner(new Elm(link));
+        s.clock = link.clock;
+        return s;
+    }
+
+    @Test
+    public void demoConnectAndLive() throws IOException {
+        DemoLink link = new DemoLink();
+        Scanner s = demoScanner(link);
+        Scanner.ConnectInfo info = s.connect();
+        assertEquals("ELM327 v1.5", info.adapter);
+        assertEquals(11, info.supported.size());
+        assertNotNull(info.volts);
+        Map<String, Double> snap = s.snapshot();
+        assertTrue(snap.get("rpm") > 500);
+        assertNull(snap.get("stft_pct"));
+        assertNotNull(snap.get("fuel_lph_est"));
+    }
+
+    @Test
+    public void demoCodesFreezeFrameAndClear() throws IOException {
+        DemoLink link = new DemoLink();
+        Scanner s = demoScanner(link);
+        s.connect();
+        Scanner.Codes c = s.readCodes();
+        assertEquals(Arrays.asList("P0110", "P0500"), c.codes);
+        assertEquals(Boolean.TRUE, c.checkEngineLight);
+        assertEquals(Integer.valueOf(2), c.countReportedByEcu);
+        assertEquals("KWP 13FF00", c.method);
+
+        Scanner.FreezeFrame ff = s.readFreezeFrame();
+        assertEquals("P0110", ff.setBy);
+        assertTrue(ff.values.containsKey("coolant_c"));
+
+        try {
+            s.clearCodes();
+            fail("must refuse with the engine running");
+        } catch (Scanner.EngineRunningException expected) {
+            assertEquals(2, link.codes.size());
+        }
+        link.engineOff = true;
+        assertTrue(s.clearCodes());
+        assertTrue(s.readCodes().codes.isEmpty());
+        assertNull(s.readFreezeFrame());
+    }
+
+    @Test
+    public void demoDriveLogShowsBothFaults() throws IOException {
+        DemoLink link = new DemoLink(3.0, 0, 7);
+        Scanner s = demoScanner(link);
+        s.connect();
+        StringWriter csv = new StringWriter();
+        DriveLog log = new DriveLog(s, csv);
+        for (int i = 0; i < 1200; i++) {
+            log.step();
+        }
+        List<Map<String, Double>> rows = Summary.parseCsv(new StringReader(csv.toString()));
+        assertEquals(1200, rows.size());
+        assertEquals(log.rows.size(), rows.size());
+        Summary sum = Summary.of(rows);
+        assertTrue("duration " + sum.durationMin, sum.durationMin > 15);
+        assertTrue(sum.iatDropouts > 0);
+        assertTrue(sum.drivingRows > 50);
+        assertTrue((double) sum.drivingRowsZeroSpeed / sum.drivingRows > 0.6);
+        assertTrue(sum.fuelUsedL > 0);
+        String text = sum.toText();
+        assertTrue(text, text.contains("P0110"));
+        assertTrue(text, text.contains("P0500"));
+        // slow readings only on every fifth row
+        int coolantRows = 0;
+        for (Map<String, Double> r : rows) {
+            if (r.get("coolant_c") != null) {
+                coolantRows++;
+            }
+        }
+        assertEquals(240, coolantRows);
+    }
+
+    @Test
+    public void readsTheDesktopToolsLog() throws IOException {
+        String csv = "time,elapsed_s,rpm,speed_kmh,map_kpa,load_pct,throttle_pct,coolant_c,iat_c,timing_deg,volts,fuel_lph_est\n"
+                + "2026-11-30T10:00:00,0.0,700,0,30,27.1,11.8,80,33,5.0,14.1,1.6\n"
+                + "2026-11-30T10:00:01,1.0,710,,31,27.5,11.8,,,,,1.65\n";
+        Summary sum = Summary.of(Summary.parseCsv(new StringReader(csv)));
+        assertEquals(2, sum.rows);
+        assertEquals(Double.valueOf(705), sum.idleRpmMedian);
+    }
+
+    static final class FakeLink implements Link {
+        private final String reply;
+
+        FakeLink(String reply) {
+            this.reply = reply;
+        }
+
+        @Override
+        public void write(String text) {}
+
+        @Override
+        public String readUntilPrompt(long timeoutMs) {
+            return reply;
+        }
+
+        @Override
+        public void close() {}
+    }
+}

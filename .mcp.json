@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "land-cruiser": {
+      "command": "python",
+      "args": ["-m", "lc105.mcp_server"]
+    }
+  }
+}

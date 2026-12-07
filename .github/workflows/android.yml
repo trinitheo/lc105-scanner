@@ -1,0 +1,55 @@
+name: Build the Android app
+
+# Runs on every push that touches the app, or by hand from the Actions tab.
+# The APK appears under Releases (newest at the top) and as a download on the run.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test and build
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Name the APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk lc105-scanner.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lc105-scanner-apk
+          path: android/lc105-scanner.apk
+
+      - name: Publish as a release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: LC105 Scanner (build ${{ github.run_number }})
+          files: android/lc105-scanner.apk
+          body: |
+            On the phone: open this page, tap lc105-scanner.apk, then open the download.
+            Android asks once to allow installs from your browser; allow it.
+            Every build is signed with the same key, so a new one installs over the old one.
+

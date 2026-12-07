@@ -1,0 +1,50 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.trinitheo.lc105'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.trinitheo.lc105'
+        minSdk 24
+        targetSdk 34
+        versionCode 3
+        versionName '0.3'
+    }
+
+    signingConfigs {
+        // A fixed key kept in the repo so every build can install over the last one.
+        // It only signs this hobby app; don't reuse it for anything else.
+        lc105 {
+            storeFile file('lc105.keystore')
+            storePassword 'lc105-scanner'
+            keyAlias 'lc105'
+            keyPassword 'lc105-scanner'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.lc105
+        }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.lc105
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

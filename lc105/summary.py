@@ -1,0 +1,86 @@
+"""Read a drive log and say what it shows, including the two known faults."""
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+from statistics import median
+
+from lc105.pids import iat_is_fault
+
+
+def _f(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def load(path: str | Path) -> list[dict]:
+    with open(path, newline="", encoding="utf-8") as fh:
+        return [{k: (_f(v) if k != "time" else v) for k, v in row.items()} for row in csv.DictReader(fh)]
+
+
+def summarise(rows: list[dict], fuel_scale: float = 1.0) -> dict:
+    if not rows:
+        return {"rows": 0, "notes": ["The log is empty."]}
+    out: dict = {"rows": len(rows)}
+    t = [r["elapsed_s"] or 0 for r in rows]
+    out["duration_min"] = round((t[-1] - t[0]) / 60, 1)
+
+    def col(k):
+        return [r[k] for r in rows if r.get(k) is not None]
+
+    rpm, cool, volts = col("rpm"), col("coolant_c"), col("volts")
+    out["rpm_max"] = max(rpm) if rpm else None
+    if cool:
+        out["coolant_start_c"], out["coolant_max_c"], out["coolant_end_c"] = cool[0], max(cool), cool[-1]
+        warm = next((r["elapsed_s"] for r in rows if (r.get("coolant_c") or 0) >= 80), None)
+        out["warmup_to_80c_min"] = None if warm is None else round((warm - t[0]) / 60, 1)
+    if volts:
+        out["volts_min"], out["volts_max"] = min(volts), max(volts)
+
+    idle = [r for r in rows if r.get("rpm") and r["rpm"] < 1000 and (r.get("throttle_pct") or 0) < 15]
+    if idle:
+        out["idle_rpm_median"] = round(median(r["rpm"] for r in idle))
+        maps = [r["map_kpa"] for r in idle if r.get("map_kpa") is not None]
+        out["idle_map_kpa_median"] = round(median(maps)) if maps else None
+
+    notes = []
+    # P0110: intake air temperature dropping out (-40 open, 140+ short).
+    iat_rows = [r for r in rows if "iat_c" in r and r["iat_c"] is not None]
+    bad_iat = [r for r in iat_rows if iat_is_fault(r["iat_c"])]
+    out["iat_dropouts"] = len(bad_iat)
+    if bad_iat:
+        notes.append(f"Intake air temp read -40/140+ {len(bad_iat)} times out of {len(iat_rows)}: "
+                     "the IAT circuit is opening or shorting (P0110). Wiggle-test the sensor plug.")
+
+    # P0500: engine clearly driving the truck but the ECU sees 0 km/h.
+    driving = [r for r in rows if (r.get("rpm") or 0) > 1500 and (r.get("load_pct") or 0) > 35]
+    zero_speed = [r for r in driving if (r.get("speed_kmh") or 0) == 0]
+    out["driving_rows"] = len(driving)
+    out["driving_rows_with_zero_speed"] = len(zero_speed)
+    if driving and len(zero_speed) / len(driving) > 0.3:
+        pct = round(100 * len(zero_speed) / len(driving))
+        notes.append(f"While the engine was working ({len(driving)} rows), the ECU saw 0 km/h {pct}% of the time: "
+                     "the speed signal from the cluster is not reaching it (P0500).")
+
+    # Fuel: integrate the estimate over time.
+    litres = 0.0
+    for a, b in zip(rows, rows[1:]):
+        if a.get("fuel_lph_est") is not None and b["elapsed_s"] is not None and a["elapsed_s"] is not None:
+            litres += a["fuel_lph_est"] * fuel_scale * (b["elapsed_s"] - a["elapsed_s"]) / 3600
+    out["fuel_used_l_est"] = round(litres, 2)
+    hours = (t[-1] - t[0]) / 3600
+    out["fuel_avg_lph_est"] = round(litres / hours, 2) if hours > 0 else None
+    km = sum((a.get("speed_kmh") or 0) * (b["elapsed_s"] - a["elapsed_s"]) / 3600
+             for a, b in zip(rows, rows[1:]) if b["elapsed_s"] is not None and a["elapsed_s"] is not None)
+    out["distance_km_from_ecu"] = round(km, 1)
+    if zero_speed:
+        notes.append("Distance and km/L from this log are not reliable while P0500 is present; "
+                     "use the odometer or phone GPS for distance.")
+    if volts and min(volts) < 13.2 and (out.get("rpm_max") or 0) > 0:
+        notes.append(f"Voltage dipped to {min(volts)} V with the engine running: check the alternator and battery.")
+    if volts and max(volts) > 14.8:
+        notes.append(f"Voltage reached {max(volts)} V: possible overcharging.")
+    out["notes"] = notes
+    return out

@@ -1,0 +1,227 @@
+package com.trinitheo.lc105.core;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.Reader;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/** Read a drive log and say what it shows, including the truck's two known faults. */
+public final class Summary {
+    public int rows;
+    public Double durationMin, rpmMax;
+    public Double coolantStart, coolantMax, coolantEnd, warmupTo80Min;
+    public Double voltsMin, voltsMax;
+    public Double idleRpmMedian, idleMapMedian;
+    public int iatReadings, iatDropouts;
+    public int drivingRows, drivingRowsZeroSpeed;
+    public double fuelUsedL, distanceKmFromEcu;
+    public Double fuelAvgLph;
+    public final List<String> notes = new ArrayList<String>();
+
+    /** Rows from a CSV in the DriveLog format (the desktop tool's logs work too). */
+    public static List<Map<String, Double>> parseCsv(Reader r) throws IOException {
+        BufferedReader br = new BufferedReader(r);
+        List<Map<String, Double>> out = new ArrayList<Map<String, Double>>();
+        String header = br.readLine();
+        if (header == null) {
+            return out;
+        }
+        String[] cols = header.trim().split(",", -1);
+        String line;
+        while ((line = br.readLine()) != null) {
+            if (line.trim().isEmpty()) {
+                continue;
+            }
+            String[] f = line.split(",", -1);
+            Map<String, Double> row = new LinkedHashMap<String, Double>();
+            for (int i = 0; i < cols.length && i < f.length; i++) {
+                if (cols[i].equals("time")) {
+                    continue;
+                }
+                Double v = null;
+                try {
+                    v = f[i].isEmpty() ? null : Double.valueOf(f[i]);
+                } catch (NumberFormatException ignored) {
+                    // leave empty
+                }
+                row.put(cols[i], v);
+            }
+            out.add(row);
+        }
+        return out;
+    }
+
+    private static double v(Map<String, Double> r, String k) {
+        Double x = r.get(k);
+        return x == null ? 0 : x;
+    }
+
+    private static List<Double> col(List<Map<String, Double>> rows, String k) {
+        List<Double> out = new ArrayList<Double>();
+        for (Map<String, Double> r : rows) {
+            if (r.get(k) != null) {
+                out.add(r.get(k));
+            }
+        }
+        return out;
+    }
+
+    private static double median(List<Double> xs) {
+        List<Double> s = new ArrayList<Double>(xs);
+        Collections.sort(s);
+        int n = s.size();
+        return n % 2 == 1 ? s.get(n / 2) : (s.get(n / 2 - 1) + s.get(n / 2)) / 2;
+    }
+
+    private static double r1(double x) {
+        return Math.round(x * 10) / 10.0;
+    }
+
+    private static double r2(double x) {
+        return Math.round(x * 100) / 100.0;
+    }
+
+    public static Summary of(List<Map<String, Double>> rows) {
+        Summary s = new Summary();
+        s.rows = rows.size();
+        if (rows.isEmpty()) {
+            s.notes.add("The log is empty.");
+            return s;
+        }
+        double t0 = v(rows.get(0), "elapsed_s");
+        double t1 = v(rows.get(rows.size() - 1), "elapsed_s");
+        s.durationMin = r1((t1 - t0) / 60);
+
+        List<Double> rpm = col(rows, "rpm"), cool = col(rows, "coolant_c"), volts = col(rows, "volts");
+        if (!rpm.isEmpty()) {
+            s.rpmMax = Collections.max(rpm);
+        }
+        if (!cool.isEmpty()) {
+            s.coolantStart = cool.get(0);
+            s.coolantMax = Collections.max(cool);
+            s.coolantEnd = cool.get(cool.size() - 1);
+            for (Map<String, Double> r : rows) {
+                if (v(r, "coolant_c") >= 80) {
+                    s.warmupTo80Min = r1((v(r, "elapsed_s") - t0) / 60);
+                    break;
+                }
+            }
+        }
+        if (!volts.isEmpty()) {
+            s.voltsMin = Collections.min(volts);
+            s.voltsMax = Collections.max(volts);
+        }
+
+        List<Double> idleRpm = new ArrayList<Double>(), idleMap = new ArrayList<Double>();
+        for (Map<String, Double> r : rows) {
+            if (r.get("rpm") != null && v(r, "rpm") > 0 && v(r, "rpm") < 1000 && v(r, "throttle_pct") < 15) {
+                idleRpm.add(v(r, "rpm"));
+                if (r.get("map_kpa") != null) {
+                    idleMap.add(v(r, "map_kpa"));
+                }
+            }
+        }
+        if (!idleRpm.isEmpty()) {
+            s.idleRpmMedian = (double) Math.round(median(idleRpm));
+        }
+        if (!idleMap.isEmpty()) {
+            s.idleMapMedian = (double) Math.round(median(idleMap));
+        }
+
+        // P0110: intake air temperature dropping out (-40 open circuit, 140+ short).
+        for (Map<String, Double> r : rows) {
+            if (r.get("iat_c") != null) {
+                s.iatReadings++;
+                if (Pids.iatIsFault(r.get("iat_c"))) {
+                    s.iatDropouts++;
+                }
+            }
+        }
+        if (s.iatDropouts > 0) {
+            s.notes.add("Intake air temp read -40/140+ " + s.iatDropouts + " times out of " + s.iatReadings
+                    + ": the IAT circuit is opening or shorting (P0110). Wiggle-test the sensor plug.");
+        }
+
+        // P0500: engine clearly driving the truck but the ECU sees 0 km/h.
+        for (Map<String, Double> r : rows) {
+            if (v(r, "rpm") > 1500 && v(r, "load_pct") > 35) {
+                s.drivingRows++;
+                if (v(r, "speed_kmh") == 0) {
+                    s.drivingRowsZeroSpeed++;
+                }
+            }
+        }
+        if (s.drivingRows > 0 && (double) s.drivingRowsZeroSpeed / s.drivingRows > 0.3) {
+            long pct = Math.round(100.0 * s.drivingRowsZeroSpeed / s.drivingRows);
+            s.notes.add("While the engine was working (" + s.drivingRows + " rows), the ECU saw 0 km/h " + pct
+                    + "% of the time: the speed signal from the cluster is not reaching it (P0500).");
+        }
+
+        // Fuel and distance: integrate over time.
+        double litres = 0, km = 0;
+        for (int i = 0; i + 1 < rows.size(); i++) {
+            Map<String, Double> a = rows.get(i), b = rows.get(i + 1);
+            if (a.get("elapsed_s") == null || b.get("elapsed_s") == null) {
+                continue;
+            }
+            double dt = v(b, "elapsed_s") - v(a, "elapsed_s");
+            if (a.get("fuel_lph_est") != null) {
+                litres += v(a, "fuel_lph_est") * dt / 3600;
+            }
+            km += v(a, "speed_kmh") * dt / 3600;
+        }
+        s.fuelUsedL = r2(litres);
+        double hours = (t1 - t0) / 3600;
+        s.fuelAvgLph = hours > 0 ? r2(litres / hours) : null;
+        s.distanceKmFromEcu = r1(km);
+        if (s.drivingRowsZeroSpeed > 0) {
+            s.notes.add("Distance and km/L from this log are not reliable while P0500 is present; "
+                    + "use the odometer or phone GPS for distance.");
+        }
+        if (s.voltsMin != null && s.voltsMin < 13.2 && s.rpmMax != null && s.rpmMax > 0) {
+            s.notes.add("Voltage dipped to " + s.voltsMin + " V with the engine running: check the alternator and battery.");
+        }
+        if (s.voltsMax != null && s.voltsMax > 14.8) {
+            s.notes.add("Voltage reached " + s.voltsMax + " V: possible overcharging.");
+        }
+        return s;
+    }
+
+    private static String n(Double x, String unit) {
+        if (x == null) {
+            return "–";
+        }
+        String t = x == Math.rint(x) ? String.valueOf(x.longValue()) : String.valueOf(x);
+        return t + unit;
+    }
+
+    /** Plain text for the Log screen. */
+    public String toText() {
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format(Locale.ROOT, "%d rows, %s\n", rows, n(durationMin, " min")));
+        sb.append("Coolant ").append(n(coolantStart, "")).append(" → ").append(n(coolantEnd, " °C"))
+                .append(" (max ").append(n(coolantMax, " °C")).append(")");
+        if (warmupTo80Min != null) {
+            sb.append(", 80 °C after ").append(n(warmupTo80Min, " min"));
+        }
+        sb.append('\n');
+        sb.append("Idle ").append(n(idleRpmMedian, " rpm")).append(" at ").append(n(idleMapMedian, " kPa"))
+                .append(";  max ").append(n(rpmMax, " rpm")).append('\n');
+        sb.append("Battery ").append(n(voltsMin, "")).append("–").append(n(voltsMax, " V")).append('\n');
+        sb.append(String.format(Locale.ROOT, "Fuel ≈ %.2f L", fuelUsedL));
+        if (fuelAvgLph != null) {
+            sb.append(String.format(Locale.ROOT, " (avg %.2f L/h, estimate)", fuelAvgLph));
+        }
+        sb.append('\n');
+        sb.append(String.format(Locale.ROOT, "Distance from ECU speed: %.1f km\n", distanceKmFromEcu));
+        for (String note : notes) {
+            sb.append("\n• ").append(note);
+        }
+        return sb.toString();
+    }
+}
