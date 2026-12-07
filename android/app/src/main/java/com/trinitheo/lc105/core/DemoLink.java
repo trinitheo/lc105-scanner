@@ -25,6 +25,7 @@ public class DemoLink implements Link {
     public final List<String> codes;
     /** Ignition ON, engine off: rpm 0 (lets the demo show clearing codes). */
     public boolean engineOff = false;
+    private volatile double trueKmh = 0;
     private boolean busUp = false;
     private String out = "";
 
@@ -72,6 +73,11 @@ public class DemoLink implements Link {
     @Override
     public void close() {}
 
+    /** The pretend truck's real speed, before P0500 hides it from the ECU: the demo's "GPS". */
+    public double trueSpeedKmh() {
+        return trueKmh;
+    }
+
     // ---- the truck ----
     private double uniform(double a, double b) {
         return a + (b - a) * rng.nextDouble();
@@ -108,6 +114,7 @@ public class DemoLink implements Link {
         if (codes.contains("P0110") && rng.nextDouble() < 0.04) {
             iat = -40;
         }
+        trueKmh = speed;
         double ecuSpeed = speed;
         if (codes.contains("P0500") && rng.nextDouble() < 0.85) {
             ecuSpeed = 0;

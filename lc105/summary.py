@@ -54,12 +54,23 @@ def summarise(rows: list[dict], fuel_scale: float = 1.0) -> dict:
         notes.append(f"Intake air temp read -40/140+ {len(bad_iat)} times out of {len(iat_rows)}: "
                      "the IAT circuit is opening or shorting (P0110). Wiggle-test the sensor plug.")
 
-    # P0500: engine clearly driving the truck but the ECU sees 0 km/h.
+    # P0500 with GPS (logs from the phone app): GPS says moving, the ECU says 0 km/h.
+    gps_moving = [r for r in rows if r.get("gps_kmh") is not None and r["gps_kmh"] > 10]
+    gps_zero = [r for r in gps_moving if r.get("speed_kmh") is not None and r["speed_kmh"] == 0]
+    if gps_moving:
+        out["gps_moving_rows"] = len(gps_moving)
+        out["gps_moving_rows_ecu_zero"] = len(gps_zero)
+        if len(gps_zero) / len(gps_moving) > 0.3:
+            pct = round(100 * len(gps_zero) / len(gps_moving))
+            notes.append(f"While GPS showed the truck moving ({len(gps_moving)} rows), the ECU saw 0 km/h {pct}% "
+                         "of the time: the speed signal from the cluster is not reaching it (P0500).")
+
+    # P0500 without GPS: engine clearly driving the truck but the ECU sees 0 km/h.
     driving = [r for r in rows if (r.get("rpm") or 0) > 1500 and (r.get("load_pct") or 0) > 35]
     zero_speed = [r for r in driving if (r.get("speed_kmh") or 0) == 0]
     out["driving_rows"] = len(driving)
     out["driving_rows_with_zero_speed"] = len(zero_speed)
-    if driving and len(zero_speed) / len(driving) > 0.3:
+    if not gps_moving and driving and len(zero_speed) / len(driving) > 0.3:
         pct = round(100 * len(zero_speed) / len(driving))
         notes.append(f"While the engine was working ({len(driving)} rows), the ECU saw 0 km/h {pct}% of the time: "
                      "the speed signal from the cluster is not reaching it (P0500).")
@@ -75,9 +86,16 @@ def summarise(rows: list[dict], fuel_scale: float = 1.0) -> dict:
     km = sum((a.get("speed_kmh") or 0) * (b["elapsed_s"] - a["elapsed_s"]) / 3600
              for a, b in zip(rows, rows[1:]) if b["elapsed_s"] is not None and a["elapsed_s"] is not None)
     out["distance_km_from_ecu"] = round(km, 1)
-    if zero_speed:
-        notes.append("Distance and km/L from this log are not reliable while P0500 is present; "
-                     "use the odometer or phone GPS for distance.")
+    has_gps = any(r.get("gps_kmh") is not None for r in rows)
+    if has_gps:
+        gkm = sum((a.get("gps_kmh") or 0) * (b["elapsed_s"] - a["elapsed_s"]) / 3600
+                  for a, b in zip(rows, rows[1:]) if b["elapsed_s"] is not None and a["elapsed_s"] is not None)
+        out["distance_km_gps"] = round(gkm, 1)
+        if litres > 0.05 and gkm > 0.5:
+            out["km_per_litre_est"] = round(gkm / (litres), 1)
+    elif zero_speed:
+        notes.append("Distance and km/L from the ECU are not reliable while P0500 is present; "
+                     "log with the phone app so GPS gives the distance.")
     if volts and min(volts) < 13.2 and (out.get("rpm_max") or 0) > 0:
         notes.append(f"Voltage dipped to {min(volts)} V with the engine running: check the alternator and battery.")
     if volts and max(volts) > 14.8:

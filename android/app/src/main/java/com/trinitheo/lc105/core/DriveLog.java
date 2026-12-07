@@ -13,7 +13,7 @@ import java.util.Map;
 
 /**
  * Record a drive to CSV, about one row a second on the real truck. Same columns as the
- * desktop tool, so `lc105 summary` and the app read each other's logs.
+ * desktop tool (plus the phone's GPS speed), so `lc105 summary` and the app read each other's logs.
  *
  * Call step() in a loop on a background thread; each call reads the fast PIDs, and every
  * fifth call also the slow ones and the battery voltage. Slow readings are written only on
@@ -22,8 +22,15 @@ import java.util.Map;
 public class DriveLog {
     public static final String[] COLUMNS = {
         "time", "elapsed_s", "rpm", "speed_kmh", "map_kpa", "load_pct", "throttle_pct",
-        "coolant_c", "iat_c", "timing_deg", "volts", "fuel_lph_est",
+        "coolant_c", "iat_c", "timing_deg", "volts", "fuel_lph_est", "gps_kmh",
     };
+
+    /** The phone's GPS speed, or null with no recent fix. */
+    public interface Gps {
+        Double kmh();
+    }
+
+    public volatile Gps gps;
 
     private final Scanner scanner;
     private final Writer out;
@@ -63,6 +70,13 @@ public class DriveLog {
         Double fuel = Pids.fuelRateLph(latest.get("rpm"), latest.get("map_kpa"), latest.get("iat_c"));
         vals.put("fuel_lph_est", fuel);
         vals.put("elapsed_s", elapsed);
+        Gps g = gps;
+        Double gpsKmh = g == null ? null : g.kmh();
+        if (gpsKmh != null) {
+            gpsKmh = Math.round(gpsKmh * 10) / 10.0;
+        }
+        vals.put("gps_kmh", gpsKmh);
+        latest.put("gps_kmh", gpsKmh);
         latest.put("fuel_lph_est", fuel);
         latest.put("elapsed_s", elapsed);
 

@@ -200,6 +200,73 @@ public class CoreTest {
         assertEquals(Double.valueOf(705), sum.idleRpmMedian);
     }
 
+    @Test
+    public void motionFromGps() {
+        Motion m = new Motion();
+        assertEquals(Motion.State.OFF, m.update(0, 0.0, 0.0, 0.0, 0.0));
+        assertEquals(Motion.State.IDLE, m.update(1, 700.0, 27.0, 0.0, 0.0));
+        assertEquals(Double.valueOf(0), m.speedKmh());
+        // creeping off: needs 2 s of movement
+        assertEquals(Motion.State.IDLE, m.update(2, 1200.0, 40.0, 0.0, 5.0));
+        assertEquals(Motion.State.DRIVING, m.update(4.1, 1500.0, 40.0, 0.0, 6.0));
+        assertEquals("GPS", m.source());
+        // GPS says 60, ECU says 0 (P0500): GPS wins
+        m.update(5, 2100.0, 46.0, 0.0, 60.0);
+        assertEquals(60.0, m.speedKmh(), 0.01);
+        // a junction: stopped for 4 s before it counts as idling
+        assertEquals(Motion.State.DRIVING, m.update(6, 700.0, 27.0, 0.0, 0.5));
+        assertEquals(Motion.State.DRIVING, m.update(9, 700.0, 27.0, 0.0, 0.5));
+        assertEquals(Motion.State.IDLE, m.update(10.1, 700.0, 27.0, 0.0, 0.5));
+        // a clear GPS speed switches at once
+        assertEquals(Motion.State.DRIVING, m.update(11, 1800.0, 40.0, 0.0, 25.0));
+        assertEquals(Motion.State.OFF, m.update(12, null, null, null, null));
+        assertNull(m.speedKmh());
+    }
+
+    @Test
+    public void motionWithoutGps() {
+        Motion m = new Motion();
+        m.update(0, 700.0, 27.0, 0.0, null);
+        assertEquals(Motion.State.IDLE, m.state());
+        // P0500 and no GPS fix: high rpm under load counts as driving, speed unknown
+        m.update(1, 2100.0, 46.0, 0.0, null);
+        assertEquals(Motion.State.DRIVING, m.update(3.2, 2100.0, 46.0, 0.0, null));
+        assertNull(m.speedKmh());
+        assertEquals("", m.source());
+        // a non-zero ECU speed is believed
+        m.update(4, 2100.0, 46.0, 48.0, null);
+        assertEquals(48.0, m.speedKmh(), 0.01);
+        assertEquals("ECU", m.source());
+        // revving in neutral stays idle: light load
+        Motion n = new Motion();
+        n.update(0, 700.0, 27.0, 0.0, null);
+        n.update(1, 2500.0, 18.0, 0.0, null);
+        assertEquals(Motion.State.IDLE, n.update(5, 2500.0, 18.0, 0.0, null));
+    }
+
+    @Test
+    public void gpsLogCatchesP0500AndGivesDistance() throws IOException {
+        DemoLink link = new DemoLink(3.0, 0, 7);
+        Scanner s = demoScanner(link);
+        s.connect();
+        StringWriter csv = new StringWriter();
+        DriveLog log = new DriveLog(s, csv);
+        log.gps = () -> link.trueSpeedKmh();
+        for (int i = 0; i < 900; i++) {
+            log.step();
+        }
+        assertTrue(csv.toString().startsWith("time,elapsed_s,rpm,speed_kmh,map_kpa,load_pct,throttle_pct,coolant_c,iat_c,timing_deg,volts,fuel_lph_est,gps_kmh\n"));
+        Summary sum = Summary.of(Summary.parseCsv(new StringReader(csv.toString())));
+        assertTrue(sum.gpsMovingRows > 50);
+        assertTrue((double) sum.gpsMovingRowsEcuZero / sum.gpsMovingRows > 0.6);
+        assertNotNull(sum.distanceKmGps);
+        assertTrue("gps km " + sum.distanceKmGps + " ecu km " + sum.distanceKmFromEcu, sum.distanceKmGps > 3 * sum.distanceKmFromEcu);
+        assertNotNull(sum.kmPerLitre);
+        String text = sum.toText();
+        assertTrue(text, text.contains("While GPS showed the truck moving"));
+        assertTrue(text, text.contains("km/L"));
+    }
+
     static final class FakeLink implements Link {
         private final String reply;
 

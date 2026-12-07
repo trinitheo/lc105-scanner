@@ -25,4 +25,4 @@ an estimate and calibrate it: log a few drives between fill-ups, compare litres 
 `fuel_used_l_est`, and pass the ratio as `summary --fuel-scale`. When the IAT drops out, the
 estimate uses 30 °C instead of −40.
 
-Distance from the ECU's speed is wrong while P0500 is present; use the odometer or phone GPS.
+Distance from the ECU's speed is wrong while P0500 is present. Logs from the phone app carry the GPS speed (`gps_kmh`), which the summary uses for distance, km/L and the P0500 check.

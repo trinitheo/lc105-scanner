@@ -46,7 +46,8 @@ Put the connection and `--json` before the command: `python -m lc105 --port COM5
 
 ## On the phone (Android app)
 
-`android/` is the same scanner as an Android app: live readings with the two faults flagged,
+`android/` is the same scanner as an Android app: a 3D model of the truck that drives, idles or
+sits parked to match it (speed from the phone's GPS, since P0500 hides it from the ECU), live readings with the two faults flagged,
 fault codes with meanings, freeze frame, clear (asks first, refuses with the engine running),
 drive logs to `Downloads/LC105` with a summary, and the demo truck. GitHub builds the APK on
 every push to `main` and puts it under Releases. Details: [android/README.md](android/README.md).

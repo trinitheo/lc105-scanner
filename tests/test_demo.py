@@ -56,3 +56,20 @@ def test_cli_commands_run(capsys):
     assert main(["--demo", "raw", "010C"]) == 0
     out = capsys.readouterr().out
     assert "P0500" in out and "Refused" in out
+
+
+def test_summary_uses_gps_when_the_phone_logged_it():
+    from lc105.summary import summarise
+    rows = []
+    for i in range(120):
+        moving = 20 <= i < 100
+        rows.append({"time": "", "elapsed_s": float(i), "rpm": 2100.0 if moving else 700.0,
+                     "speed_kmh": 0.0, "map_kpa": 55.0, "load_pct": 45.0 if moving else 27.0,
+                     "throttle_pct": 20.0, "coolant_c": 85.0, "iat_c": 34.0, "timing_deg": 15.0,
+                     "volts": 14.1, "fuel_lph_est": 9.0 if moving else 2.0, "gps_kmh": 60.0 if moving else 0.0})
+    res = summarise(rows)
+    assert res["gps_moving_rows"] == 80
+    assert res["gps_moving_rows_ecu_zero"] == 80
+    assert res["distance_km_gps"] == round(60 * 80 / 3600, 1)
+    assert res["km_per_litre_est"] > 0
+    assert any("While GPS showed the truck moving" in n for n in res["notes"])

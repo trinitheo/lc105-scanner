@@ -20,6 +20,9 @@ public final class Summary {
     public int iatReadings, iatDropouts;
     public int drivingRows, drivingRowsZeroSpeed;
     public double fuelUsedL, distanceKmFromEcu;
+    /** From the phone's GPS speed, when the log has it. */
+    public Double distanceKmGps, kmPerLitre;
+    public int gpsMovingRows, gpsMovingRowsEcuZero;
     public Double fuelAvgLph;
     public final List<String> notes = new ArrayList<String>();
 
@@ -147,7 +150,22 @@ public final class Summary {
                     + ": the IAT circuit is opening or shorting (P0110). Wiggle-test the sensor plug.");
         }
 
-        // P0500: engine clearly driving the truck but the ECU sees 0 km/h.
+        // P0500 with GPS: the phone says the truck is moving, the ECU says 0 km/h.
+        for (Map<String, Double> r : rows) {
+            if (r.get("gps_kmh") != null && v(r, "gps_kmh") > 10) {
+                s.gpsMovingRows++;
+                if (r.get("speed_kmh") != null && v(r, "speed_kmh") == 0) {
+                    s.gpsMovingRowsEcuZero++;
+                }
+            }
+        }
+        if (s.gpsMovingRows > 0 && (double) s.gpsMovingRowsEcuZero / s.gpsMovingRows > 0.3) {
+            long pct = Math.round(100.0 * s.gpsMovingRowsEcuZero / s.gpsMovingRows);
+            s.notes.add("While GPS showed the truck moving (" + s.gpsMovingRows + " rows), the ECU saw 0 km/h " + pct
+                    + "% of the time: the speed signal from the cluster is not reaching it (P0500).");
+        }
+
+        // P0500 without GPS: engine clearly driving the truck but the ECU sees 0 km/h.
         for (Map<String, Double> r : rows) {
             if (v(r, "rpm") > 1500 && v(r, "load_pct") > 35) {
                 s.drivingRows++;
@@ -156,14 +174,15 @@ public final class Summary {
                 }
             }
         }
-        if (s.drivingRows > 0 && (double) s.drivingRowsZeroSpeed / s.drivingRows > 0.3) {
+        if (s.gpsMovingRows == 0 && s.drivingRows > 0 && (double) s.drivingRowsZeroSpeed / s.drivingRows > 0.3) {
             long pct = Math.round(100.0 * s.drivingRowsZeroSpeed / s.drivingRows);
             s.notes.add("While the engine was working (" + s.drivingRows + " rows), the ECU saw 0 km/h " + pct
                     + "% of the time: the speed signal from the cluster is not reaching it (P0500).");
         }
 
         // Fuel and distance: integrate over time.
-        double litres = 0, km = 0;
+        double litres = 0, km = 0, gpsKm = 0;
+        boolean hasGps = false;
         for (int i = 0; i + 1 < rows.size(); i++) {
             Map<String, Double> a = rows.get(i), b = rows.get(i + 1);
             if (a.get("elapsed_s") == null || b.get("elapsed_s") == null) {
@@ -174,14 +193,24 @@ public final class Summary {
                 litres += v(a, "fuel_lph_est") * dt / 3600;
             }
             km += v(a, "speed_kmh") * dt / 3600;
+            if (a.get("gps_kmh") != null) {
+                hasGps = true;
+                gpsKm += v(a, "gps_kmh") * dt / 3600;
+            }
+        }
+        if (hasGps) {
+            s.distanceKmGps = r1(gpsKm);
+            if (litres > 0.05 && gpsKm > 0.5) {
+                s.kmPerLitre = r1(gpsKm / litres);
+            }
         }
         s.fuelUsedL = r2(litres);
         double hours = (t1 - t0) / 3600;
         s.fuelAvgLph = hours > 0 ? r2(litres / hours) : null;
         s.distanceKmFromEcu = r1(km);
-        if (s.drivingRowsZeroSpeed > 0) {
-            s.notes.add("Distance and km/L from this log are not reliable while P0500 is present; "
-                    + "use the odometer or phone GPS for distance.");
+        if (!hasGps && s.drivingRowsZeroSpeed > 0) {
+            s.notes.add("Distance and km/L from the ECU are not reliable while P0500 is present; "
+                    + "log with the phone app so GPS gives the distance.");
         }
         if (s.voltsMin != null && s.voltsMin < 13.2 && s.rpmMax != null && s.rpmMax > 0) {
             s.notes.add("Voltage dipped to " + s.voltsMin + " V with the engine running: check the alternator and battery.");
@@ -218,6 +247,13 @@ public final class Summary {
             sb.append(String.format(Locale.ROOT, " (avg %.2f L/h, estimate)", fuelAvgLph));
         }
         sb.append('\n');
+        if (distanceKmGps != null) {
+            sb.append(String.format(Locale.ROOT, "Distance (GPS): %.1f km", distanceKmGps));
+            if (kmPerLitre != null) {
+                sb.append(String.format(Locale.ROOT, " · ≈ %.1f km/L (estimate)", kmPerLitre));
+            }
+            sb.append('\n');
+        }
         sb.append(String.format(Locale.ROOT, "Distance from ECU speed: %.1f km\n", distanceKmFromEcu));
         for (String note : notes) {
             sb.append("\n• ").append(note);

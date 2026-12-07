@@ -5,10 +5,15 @@ truck's Bluetooth ELM327 adapter (the one that shows up as **OBDII**).
 
 ## What it does
 
-- **Live**: engine speed, ECU speed, coolant, intake air, manifold pressure, load,
+- **Live**: a 3D model of the truck that drives at your real speed, idles with
+  exhaust puffs, or sits dark with the engine off, with its lights on after dark.
+  Under it: engine speed, ECU speed, coolant, intake air, manifold pressure, load,
   throttle, timing, battery and a fuel estimate. It flags the truck's two known
   faults as they happen: intake air reading -40 °C (P0110) and the ECU seeing
-  0 km/h while you drive (P0500).
+  0 km/h while GPS says you're moving (P0500).
+- **Customize** (gear on the 3D view): view (Drive, 3/4, Side, 2D), the factory
+  paint colours or your own, tyres 31–35", steel bar and winch, tyre carrier,
+  lift-up or barn back door, roof rails, basket or platform with light bar, snorkel.
 - **Codes**: reads stored codes with the Toyota request that this ECU answers
   (13 FF 00), explains each one from the 1FZ-FE manual, reads the freeze frame,
   and clears codes after asking. It refuses to clear while the engine is turning.
@@ -28,6 +33,14 @@ Nothing in the app changes the engine computer apart from "Clear codes".
    takes about 3 seconds.
 
 If it fails, go to Codes, tap **Copy adapter trace** and paste it to Claude.
+
+## Speed and GPS
+
+With P0500 the engine computer reads 0 km/h on the move, so the app uses the
+phone's GPS for speed. Allow precise location when it asks. Without a GPS fix it
+judges driving from the engine (high rpm under load) and shows no speed number.
+Logs get a `gps_kmh` column, so the summary can give real distance, km/L and an
+exact P0500 check (GPS moving, ECU at 0).
 
 ## Logging a drive
 
@@ -59,7 +72,11 @@ only for this app.
   `Kwp` (frames), `Pids`, `Dtc`, `Elm`, `Scanner`, `DemoLink`, `DriveLog`,
   `Summary`. The tests in `app/src/test` run on any JVM.
 - `BtLink` is the Bluetooth Classic serial link (SPP).
-- `MainActivity` is the whole UI, built in code (no layout files, no AndroidX).
-  All adapter work runs on one background thread.
+- `core/Motion` decides off / idling / driving from GPS, ECU speed and the engine.
+- `MainActivity` is the UI, built in code (no layout files, no AndroidX). All
+  adapter work runs on one background thread. The Live tab is a WebView showing
+  `assets/dash/`, which is built from `../dashboard` (three.js, bundled by esbuild):
+  `cd dashboard && npm install && npm run build`. CI rebuilds it on every push.
+  Open `assets/dash/index.html?sim=cycle` in a browser to try the dashboard alone.
 
 minSdk 24 (Android 7), targetSdk 34.

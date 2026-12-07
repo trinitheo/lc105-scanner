@@ -10,7 +10,8 @@ from lc105 import pids
 from lc105.scanner import Scanner
 
 COLUMNS = ["time", "elapsed_s", "rpm", "speed_kmh", "map_kpa", "load_pct", "throttle_pct",
-           "coolant_c", "iat_c", "timing_deg", "volts", "fuel_lph_est"]
+           "coolant_c", "iat_c", "timing_deg", "volts", "fuel_lph_est", "gps_kmh"]
+# gps_kmh is filled in by the phone app (the laptop has no GPS); it stays empty here.
 
 
 def default_log_path(folder: str = "logs") -> Path:

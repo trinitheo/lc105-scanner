@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lc105-scanner"
-version = "0.3.0"
+version = "0.4.0"
 description = "Read a 1999 Land Cruiser 105 (1FZ-FE) engine computer through an ELM327, with an MCP server for AI agents"
 license = { text = "MIT" }
 requires-python = ">=3.10"

@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "android/**"
+      - "dashboard/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
 
@@ -21,6 +22,14 @@ jobs:
         working-directory: android
     steps:
       - uses: actions/checkout@v4
+
+      # the 3D dashboard (three.js) is bundled into the app's assets
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build the dashboard
+        working-directory: dashboard
+        run: npm ci && npm run build
 
       - uses: actions/setup-java@v4
         with:

@@ -83,6 +83,9 @@ ESP32 box with a confirm-on-phone step.
   demo truck, log format and summary); keep the two in step when the protocol knowledge changes.
   `MainActivity.java` is the UI, `BtLink.java` the Bluetooth link. Tests: `./gradlew testDebugUnitTest`.
   `.github/workflows/android.yml` builds the APK and publishes it as a GitHub release.
+- `dashboard/`: the app's 3D Live screen (three.js), bundled into `android/app/src/main/assets/dash`
+  by `npm run build`. Its truck model follows the FZJ105's real dimensions; check changes with
+  `index.html?sim=drive` (or idle, off, cycle) in a browser.
 - `docs/`: truck facts, protocol, normal readings, Windows setup.
 - `.claude/skills/`: step-by-step playbooks.
 - `tests/`: run `python -m pytest -q`. They use real replies from this truck.

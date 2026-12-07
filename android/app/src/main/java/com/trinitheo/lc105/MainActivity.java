@@ -16,6 +16,9 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -23,6 +26,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.TypedValue;
@@ -30,10 +34,12 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.FrameLayout;
-import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -44,6 +50,7 @@ import com.trinitheo.lc105.core.DriveLog;
 import com.trinitheo.lc105.core.Dtc;
 import com.trinitheo.lc105.core.Elm;
 import com.trinitheo.lc105.core.Link;
+import com.trinitheo.lc105.core.Motion;
 import com.trinitheo.lc105.core.Pids;
 import com.trinitheo.lc105.core.Scanner;
 import com.trinitheo.lc105.core.Summary;
@@ -66,6 +73,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 /**
  * LC105 Scanner: live readings, fault codes and drive logs for Karl's 1999 Land Cruiser
  * (1FZ-FE, K-line). Read-only apart from "Clear codes", which asks first and refuses while
@@ -77,6 +87,8 @@ public class MainActivity extends Activity {
     private static final int REQ_OPEN_LOG = 3;
     private static final String PREFS = "lc105";
     private static final String PREF_DEVICE = "device";
+    private static final String PREF_DASH = "dash";
+    private static final long GPS_FRESH_MS = 4000;
 
     // colours
     private static final int BG = 0xFF101316;
@@ -87,20 +99,6 @@ public class MainActivity extends Activity {
     private static final int ACCENT = 0xFFF2A93B;
     private static final int RED = 0xFFE5534B;
     private static final int GREEN = 0xFF57AB5A;
-
-    private static final String[][] TILES = {
-        // key, label, unit, decimals
-        {"rpm", "Engine speed", "rpm", "0"},
-        {"speed_kmh", "Speed (ECU)", "km/h", "0"},
-        {"coolant_c", "Coolant", "°C", "0"},
-        {"iat_c", "Intake air", "°C", "0"},
-        {"map_kpa", "Manifold pressure", "kPa", "0"},
-        {"load_pct", "Engine load", "%", "0"},
-        {"throttle_pct", "Throttle", "%", "1"},
-        {"timing_deg", "Timing advance", "°", "1"},
-        {"volts", "Battery", "V", "1"},
-        {"fuel_lph_est", "Fuel (estimate)", "L/h", "1"},
-    };
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private HandlerThread workerThread;
@@ -115,6 +113,12 @@ public class MainActivity extends Activity {
     private int liveCycle = 0;
     private int errors = 0;
     private final Map<String, Double> latest = new HashMap<String, Double>();
+    private final Motion motion = new Motion();
+    // GPS speed from the phone (main thread writes, worker reads)
+    private volatile double gpsKmh = -1;
+    private volatile long gpsAtMs = 0;
+    private LocationManager locationManager;
+    private boolean gpsOn = false;
     private final ArrayDeque<String> trace = new ArrayDeque<String>();
 
     private Uri logUri;
@@ -127,8 +131,8 @@ public class MainActivity extends Activity {
     private Button connectBtn, demoBtn, disconnectBtn;
     private final Button[] tabButtons = new Button[3];
     private final View[] pages = new View[3];
-    private GridLayout grid;
-    private final Map<String, View[]> tiles = new HashMap<String, View[]>();
+    private WebView dash;
+    private boolean dashReady = false;
     private TextView codesOut;
     private CheckBox demoEngineOff;
     private TextView logStatus, logSummary;
@@ -150,7 +154,29 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (dash != null) {
+            dash.onResume();
+        }
+        dashVisible();
+    }
+
+    @Override
+    protected void onPause() {
+        if (dash != null) {
+            dash.evaluateJavascript("window.lc105&&lc105.setVisible(false)", null);
+            dash.onPause();
+        }
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        stopGps();
+        if (dash != null) {
+            dash.destroy();
+        }
         worker.removeCallbacksAndMessages(null);
         worker.post(new Runnable() {
             @Override
@@ -165,7 +191,6 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
-        layoutGrid();
     }
 
     // ------------------------------------------------------------------ UI building
@@ -274,50 +299,46 @@ public class MainActivity extends Activity {
         return s;
     }
 
+    /** Live: the 3D truck and the readings, drawn by assets/dash (three.js) in a WebView. */
+    @SuppressWarnings("SetJavaScriptEnabled")
     private View buildLive() {
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        grid = new GridLayout(this);
-        for (String[] t : TILES) {
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackground(rounded(CARD, 12));
-            card.setPadding(dp(12), dp(10), dp(12), dp(10));
-            TextView label = text(t[1], 13, DIM);
-            TextView value = text("–", 30, TEXT);
-            value.setTypeface(Typeface.DEFAULT_BOLD);
-            TextView note = text(t[2], 12, DIM);
-            card.addView(label);
-            card.addView(value);
-            card.addView(note);
-            tiles.put(t[0], new View[]{card, value, note});
-        }
-        layoutGrid();
-        col.addView(grid);
-        TextView foot = text("Fuel trims: n/a — this truck has no oxygen sensors.\n"
-                + "Speed (ECU) is the signal the engine computer gets from the cluster; it reads 0 "
-                + "while P0500 is present even though the speedometer works.\n"
-                + "Fuel is estimated from rpm, manifold pressure and intake temperature.", 12, DIM);
-        foot.setPadding(dp(4), dp(10), dp(4), dp(10));
-        col.addView(foot);
-        return scroll(col);
+        dash = new WebView(this);
+        dash.setBackgroundColor(BG);
+        WebSettings ws = dash.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        dash.addJavascriptInterface(new DashBridge(), "LC105");
+        dash.loadUrl("file:///android_asset/dash/index.html");
+        return dash;
     }
 
-    private void layoutGrid() {
-        if (grid == null) {
-            return;
+    /** Called from the dashboard page (on a WebView thread). */
+    private final class DashBridge {
+        @JavascriptInterface
+        public String loadConfig() {
+            return getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_DASH, "");
         }
-        float widthDp = getResources().getConfiguration().screenWidthDp;
-        int cols = Math.max(2, Math.min(5, (int) (widthDp / 170)));
-        grid.removeAllViews();
-        grid.setColumnCount(cols);
-        for (String[] t : TILES) {
-            View card = tiles.get(t[0])[0];
-            GridLayout.LayoutParams p = new GridLayout.LayoutParams(
-                    GridLayout.spec(GridLayout.UNDEFINED, 1f), GridLayout.spec(GridLayout.UNDEFINED, 1f));
-            p.width = 0;
-            p.setMargins(dp(4), dp(4), dp(4), dp(4));
-            grid.addView(card, p);
+
+        @JavascriptInterface
+        public void saveConfig(String json) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(PREF_DASH, json).apply();
+        }
+
+        @JavascriptInterface
+        public void ready() {
+            ui.post(() -> {
+                dashReady = true;
+                dashVisible();
+                if (scanner == null) {
+                    pushDash(null);
+                }
+            });
+        }
+    }
+
+    private void dashVisible() {
+        if (dash != null && dashReady) {
+            dash.evaluateJavascript("lc105.setVisible(" + (tab == 0) + ")", null);
         }
     }
 
@@ -371,6 +392,7 @@ public class MainActivity extends Activity {
             tabButtons[k].setBackground(rounded(k == i ? ACCENT : CARD_HI, 10));
             tabButtons[k].setTextColor(k == i ? 0xFF1A1205 : TEXT);
         }
+        dashVisible();
     }
 
     private void setStatus(final String s, final int color) {
@@ -397,6 +419,11 @@ public class MainActivity extends Activity {
             boolean logging = log != null;
             logButton.setText(logging ? "Stop log" : "Start log");
             logButton.setBackground(rounded(logging ? RED : CARD_HI, 10));
+            if (on || logging) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
             boolean canShare = logUri != null && "content".equals(logUri.getScheme()) && !logging;
             shareButton.setEnabled(canShare);
             shareButton.setAlpha(canShare ? 1f : 0.4f);
@@ -405,9 +432,19 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ connecting
     private void onConnectClicked() {
+        List<String> need = new ArrayList<String>();
         if (Build.VERSION.SDK_INT >= 31
                 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQ_BT_PERMISSION);
+            need.add(Manifest.permission.BLUETOOTH_CONNECT);
+        }
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                && !getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("askedLocation", false)) {
+            need.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            need.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("askedLocation", true).apply();
+        }
+        if (!need.isEmpty()) {
+            requestPermissions(need.toArray(new String[0]), REQ_BT_PERMISSION);
             return;
         }
         pickDevice();
@@ -417,11 +454,16 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int req, String[] perms, int[] results) {
         super.onRequestPermissionsResult(req, perms, results);
         if (req == REQ_BT_PERMISSION) {
-            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
-                pickDevice();
-            } else {
+            if (Build.VERSION.SDK_INT >= 31
+                    && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                 setStatus("The app needs the Nearby devices permission to talk to the Bluetooth adapter.", RED);
+                return;
             }
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                toast("Without precise location the app can't get your speed from GPS; "
+                        + "it will judge driving from the engine instead.");
+            }
+            pickDevice();
         }
     }
 
@@ -535,6 +577,9 @@ public class MainActivity extends Activity {
             }
             Scanner.ConnectInfo info = s.connect();
             scanner = s;
+            if (d == null) {
+                ui.post(this::startGps);
+            }
             latest.clear();
             liveCycle = 0;
             errors = 0;
@@ -563,6 +608,9 @@ public class MainActivity extends Activity {
         Link l = link;
         link = null;
         demo = null;
+        motion.update(0, null, null, null, null);
+        pushDash(null);
+        ui.post(this::stopGps);
         if (l != null) {
             l.close();
         }
@@ -622,41 +670,108 @@ public class MainActivity extends Activity {
         return "0".equals(decimals) ? String.valueOf(Math.round(v)) : String.format(Locale.ROOT, "%.1f", v);
     }
 
+    /** The phone's GPS speed if the last fix is recent; the demo truck supplies its own. */
+    private Double gpsNow() {
+        DemoLink d = demo;
+        if (d != null) {
+            return d.trueSpeedKmh();
+        }
+        if (gpsKmh < 0 || SystemClock.elapsedRealtime() - gpsAtMs > GPS_FRESH_MS) {
+            return null;
+        }
+        return gpsKmh;
+    }
+
+    /** Worker thread: work out off / idling / driving, then send it all to the 3D dashboard. */
     private void showLive(final Map<String, Double> vals) {
-        ui.post(() -> {
-            Double rpm = vals.get("rpm");
-            for (String[] t : TILES) {
-                View[] tile = tiles.get(t[0]);
-                TextView value = (TextView) tile[1];
-                TextView note = (TextView) tile[2];
-                Double v = vals.get(t[0]);
-                value.setText(fmt(v, t[3]));
-                int color = TEXT;
-                String n = t[2];
-                if (t[0].equals("iat_c") && v != null && Pids.iatIsFault(v)) {
-                    color = RED;
-                    n = "°C · sensor dropout (P0110)";
-                } else if (t[0].equals("speed_kmh") && v != null && v == 0 && rpm != null && rpm > 1500
-                        && vals.get("load_pct") != null && vals.get("load_pct") > 35) {
-                    color = ACCENT;
-                    n = "km/h · 0 while driving (P0500)";
-                } else if (t[0].equals("coolant_c") && v != null && v >= 105) {
-                    color = RED;
-                    n = "°C · hot";
-                } else if (t[0].equals("volts") && v != null) {
-                    boolean running = rpm != null && rpm > 0;
-                    if (v > 14.8) {
-                        color = RED;
-                        n = "V · high";
-                    } else if (running ? v < 13.2 : v < 12.2) {
-                        color = ACCENT;
-                        n = running ? "V · low for a running engine" : "V · battery low";
+        Double gps = vals.containsKey("gps_kmh") ? vals.get("gps_kmh") : gpsNow();
+        vals.put("gps_kmh", gps);
+        motion.update(SystemClock.elapsedRealtime() / 1000.0, vals.get("rpm"), vals.get("load_pct"),
+                vals.get("speed_kmh"), gps);
+        pushDash(vals);
+    }
+
+    /** Send the readings to the page; null means not connected. */
+    private void pushDash(final Map<String, Double> vals) {
+        final String js;
+        try {
+            JSONObject o = new JSONObject();
+            if (vals == null || scanner == null) {
+                o.put("conn", "none");
+            } else {
+                o.put("conn", demo != null ? "demo" : "truck");
+                Motion.State st = motion.state();
+                o.put("motion", st == Motion.State.DRIVING ? "driving" : st == Motion.State.IDLE ? "idle" : "off");
+                Double sp = motion.speedKmh();
+                if (sp != null) {
+                    o.put("speed", sp.doubleValue());
+                }
+                o.put("speedSrc", motion.source());
+                for (Map.Entry<String, Double> e : vals.entrySet()) {
+                    Double v = e.getValue();
+                    if (v != null && !v.isNaN() && !v.isInfinite()) {
+                        o.put(e.getKey(), v.doubleValue());
                     }
                 }
-                value.setTextColor(color);
-                note.setText(n);
+            }
+            js = "window.lc105&&lc105.update(" + o.toString() + ")";
+        } catch (JSONException e) {
+            return;
+        }
+        ui.post(() -> {
+            if (dash != null && dashReady) {
+                dash.evaluateJavascript(js, null);
             }
         });
+    }
+
+    // ------------------------------------------------------------------ GPS
+    private final LocationListener gpsListener = new LocationListener() {
+        @Override
+        public void onLocationChanged(Location l) {
+            if (l.hasSpeed()) {
+                gpsKmh = l.getSpeed() * 3.6;
+                gpsAtMs = SystemClock.elapsedRealtime();
+            }
+        }
+
+        @Override
+        public void onStatusChanged(String provider, int status, Bundle extras) {}
+
+        @Override
+        public void onProviderEnabled(String provider) {}
+
+        @Override
+        public void onProviderDisabled(String provider) {
+            gpsKmh = -1;
+        }
+    };
+
+    /** UI thread. GPS gives the real speed while P0500 hides it from the engine computer. */
+    @SuppressWarnings("MissingPermission")
+    private void startGps() {
+        if (gpsOn || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        locationManager = getSystemService(LocationManager.class);
+        if (locationManager == null) {
+            return;
+        }
+        try {
+            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, gpsListener, Looper.getMainLooper());
+            gpsOn = true;
+        } catch (RuntimeException e) {
+            gpsOn = false; // no GPS on this device
+        }
+    }
+
+    /** UI thread. */
+    private void stopGps() {
+        if (gpsOn && locationManager != null) {
+            locationManager.removeUpdates(gpsListener);
+        }
+        gpsOn = false;
+        gpsKmh = -1;
     }
 
     // ------------------------------------------------------------------ codes
@@ -830,11 +945,12 @@ public class MainActivity extends Activity {
             return;
         }
         logStartMs = System.currentTimeMillis();
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         logSummary.setText("");
         worker.post(() -> {
             try {
-                log = new DriveLog(scanner, new OutputStreamWriter(os, "UTF-8"));
+                DriveLog dl = new DriveLog(scanner, new OutputStreamWriter(os, "UTF-8"));
+                dl.gps = this::gpsNow;
+                log = dl;
                 refreshButtons();
             } catch (IOException | RuntimeException e) {
                 toast("Could not start the log: " + e.getMessage());
@@ -864,7 +980,6 @@ public class MainActivity extends Activity {
         l.close();
         final Summary s = Summary.of(l.rows);
         ui.post(() -> {
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             logStatus.setText("Saved: " + logPlace);
             logStatus.setTextColor(DIM);
             logSummary.setText(s.toText());
