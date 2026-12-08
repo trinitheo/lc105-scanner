@@ -249,6 +249,46 @@ public class Scanner {
         return ff;
     }
 
+    /** Part numbers, calibration ID and VIN, if the engine computer gives them (read-only). */
+    public List<Ident.Item> readEcuInfo() throws IOException {
+        List<Ident.Item> items = new ArrayList<Ident.Item>();
+        byte[] m = find(request("0900"), 0x49, 0x00);
+        if (m != null) {
+            int off = m.length >= 7 ? 3 : 2;
+            Set<Integer> sup = m.length >= off + 4 ? Pids.supportedFromMask(m, off) : new HashSet<Integer>();
+            for (int i = 0; i < Ident.MODE09.length; i++) {
+                int pid = Ident.MODE09[i];
+                if (!sup.isEmpty() && !sup.contains(pid)) {
+                    continue;
+                }
+                List<byte[]> datas = new ArrayList<byte[]>();
+                for (Kwp.Frame f : request(String.format("09%02X", pid), 5000)) {
+                    if (f.length() >= 2 && f.u(0) == 0x49 && f.u(1) == pid) {
+                        datas.add(f.data);
+                    }
+                }
+                String v = Ident.assembleMode09(datas, pid == 0x06);
+                if (v != null) {
+                    items.add(new Ident.Item(Ident.MODE09_LABELS[i], v, String.format("OBD 09%02X", pid)));
+                }
+            }
+        }
+        for (int i = 0; i < Ident.KWP_1A.length; i++) {
+            int opt = Ident.KWP_1A[i];
+            List<Kwp.Frame> frames = request(String.format("1A%02X", opt));
+            byte[] pos = find(frames, 0x5A, opt);
+            if (pos != null && pos.length > 2) {
+                items.add(new Ident.Item(Ident.KWP_1A_LABELS[i], Ident.textOrHex(pos, 2), String.format("KWP 1A%02X", opt)));
+                continue;
+            }
+            byte[] neg = find(frames, 0x7F, 0x1A);
+            if (neg != null && neg.length >= 3 && (neg[2] & 0xFF) == 0x11) {
+                break; // no service 1A at all
+            }
+        }
+        return items;
+    }
+
     /**
      * Erase stored codes and the freeze frame. Engine OFF, ignition ON, and only when the owner
      * says so. Refuses if the engine is turning.

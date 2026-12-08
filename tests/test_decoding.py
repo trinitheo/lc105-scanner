@@ -65,3 +65,58 @@ def test_raw_allowlist():
     assert check_raw("14FF00") is not None
     assert check_raw("3101") is not None      # routines
     assert check_raw("ATPP0ESV7F") is not None
+
+
+def test_long_frame_with_length_byte():
+    from lc105.kwp import parse_line
+    data = bytes([0x5A, 0x87]) + b"89661-60A10"
+    head = bytes([0x80, 0xF1, 0x13, len(data)]) + data
+    line = (head + bytes([sum(head) & 0xFF])).hex().upper()
+    f = parse_line(line)
+    assert f.checksum_ok and f.source == 0x13 and f.data == data
+
+
+def test_ecu_info_from_scripted_replies():
+    from lc105.elm import Elm327
+    from lc105.kwp import build_frame
+    from lc105.scanner import Scanner
+
+    vin = b"JTEHT05J9X0012345"[:17]
+    pieces = [b"\x00\x00\x00" + vin[:1]] + [vin[i:i + 4] for i in range(1, 17, 4)]
+    replies = {
+        "0900": [build_frame(bytes.fromhex("49000154000000"))],  # 02, 04, 06 supported
+        "0902": [build_frame(bytes([0x49, 0x02, n + 1]) + p) for n, p in enumerate(pieces)],
+        "0904": [build_frame(bytes([0x49, 0x04, n + 1]) + p)
+                 for n, p in enumerate([b"3486", b"0000", b"\x00\x00\x00\x00", b"\x00\x00\x00\x00"])],
+        "0906": [build_frame(bytes([0x49, 0x06, 0x01, 0x1A, 0x2B, 0x3C, 0x4D]))],
+        "1A87": [build_frame(b"\x5A\x87" + b"89661-60A10")],
+    }
+
+    class Scripted:
+        def write(self, data):
+            self.cmd = data.decode().strip()
+        def read_until_prompt(self, timeout):
+            lines = replies.get(self.cmd)
+            if lines is None:
+                lines = [build_frame(bytes([0x7F, 0x1A, 0x12]))] if self.cmd.startswith("1A") else ["NO DATA"]
+            return "\r".join(lines) + "\r\r>"
+        def close(self):
+            pass
+
+    info = Scanner(Elm327(Scripted())).read_ecu_info()
+    got = {i["label"]: i["value"] for i in info["items"]}
+    assert got["VIN"] == vin.decode()
+    assert got["Calibration ID"] == "34860000"
+    assert got["Calibration check number"].startswith("1A2B3C4D")
+    assert got["Toyota part number"] == "89661-60A10"
+    assert info["note"] is None
+
+
+def test_ecu_info_demo_says_read_the_label():
+    from lc105.demo import DemoTransport
+    from lc105.elm import Elm327
+    from lc105.scanner import Scanner
+    sc = Scanner(Elm327(DemoTransport()))
+    sc.connect()
+    info = sc.read_ecu_info()
+    assert info["items"] == [] and "label" in info["note"]

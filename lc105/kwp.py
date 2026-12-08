@@ -33,6 +33,10 @@ def parse_line(line: str) -> Frame | None:
         return None
     b = bytes.fromhex(s)
     fmt = b[0]
+    if fmt == 0x80 and len(b) >= 5 and len(b) == 4 + b[3] + 1:
+        # long frame: the length is in its own byte after the addresses
+        ok = (sum(b[:-1]) & 0xFF) == b[-1]
+        return Frame(b[4:-1], source=b[2], target=b[1], checksum_ok=ok)
     if fmt & 0xC0 == 0x80 and len(b) >= 4:
         n = fmt & 0x3F
         if n and len(b) == 3 + n + 1:

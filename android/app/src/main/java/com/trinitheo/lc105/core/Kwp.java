@@ -65,6 +65,14 @@ public final class Kwp {
         }
         byte[] b = hex(s);
         int fmt = b[0] & 0xFF;
+        if (fmt == 0x80 && b.length >= 5 && b.length == 4 + (b[3] & 0xFF) + 1) {
+            // long frame: the length is in its own byte after the addresses
+            int sum = 0;
+            for (int i = 0; i < b.length - 1; i++) {
+                sum += b[i] & 0xFF;
+            }
+            return new Frame(Arrays.copyOfRange(b, 4, b.length - 1), b[2] & 0xFF, (sum & 0xFF) == (b[b.length - 1] & 0xFF));
+        }
         if ((fmt & 0xC0) == 0x80 && b.length >= 4) {
             int n = fmt & 0x3F;
             if (n > 0 && b.length == 3 + n + 1) {

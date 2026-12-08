@@ -346,7 +346,8 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.addView(row(button("Read codes", v -> readCodes()), button("Freeze frame", v -> readFreezeFrame())));
-        col.addView(row(button("Clear codes…", v -> confirmClear()), button("Copy adapter trace", v -> copyTrace())));
+        col.addView(row(button("Clear codes…", v -> confirmClear()), button("ECU info", v -> readEcuInfo())));
+        col.addView(row(button("Copy adapter trace", v -> copyTrace())));
         demoEngineOff = new CheckBox(this);
         demoEngineOff.setText("Demo truck: engine off, ignition ON");
         demoEngineOff.setTextColor(DIM);
@@ -853,6 +854,33 @@ public class MainActivity extends Activity {
                 showCodes(sb.toString());
             } catch (IOException e) {
                 showCodes("Could not read the freeze frame: " + e.getMessage());
+            } catch (RuntimeException e) {
+                showCodes("Not connected.");
+            }
+        });
+    }
+
+    private void readEcuInfo() {
+        if (!needScanner()) {
+            return;
+        }
+        showCodes("Asking the engine computer who it is…");
+        worker.post(() -> {
+            try {
+                Scanner s = scanner;
+                List<com.trinitheo.lc105.core.Ident.Item> items = s.readEcuInfo();
+                StringBuilder sb = new StringBuilder("ECU info\n");
+                sb.append("\nAdapter: ").append(s.adapter.isEmpty() ? "unknown" : s.adapter);
+                sb.append("\nAnswers: ").append(s.supported.size()).append(" live readings");
+                for (com.trinitheo.lc105.core.Ident.Item it : items) {
+                    sb.append("\n").append(it.label).append(": ").append(it.value).append("  (").append(it.source).append(")");
+                }
+                if (items.isEmpty()) {
+                    sb.append("\n\n").append(com.trinitheo.lc105.core.Ident.NO_IDENTITY_NOTE);
+                }
+                showCodes(sb.toString());
+            } catch (IOException e) {
+                showCodes("Could not read ECU info: " + e.getMessage());
             } catch (RuntimeException e) {
                 showCodes("Not connected.");
             }

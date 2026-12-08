@@ -41,6 +41,7 @@ Run from the repo folder, in the venv. The connection goes before the command.
 python -m lc105 ports                       # find the Bluetooth COM port
 python -m lc105 --port COM5 check           # connect, show what the ECU answers
 python -m lc105 --port COM5 codes           # fault codes, meanings, freeze frame
+python -m lc105 --port COM5 info            # ECU part number / calibration ID / VIN, if it says
 python -m lc105 --port COM5 live --once     # one snapshot of every reading
 python -m lc105 --port COM5 log             # record a drive to logs/ (Ctrl+C to stop)
 python -m lc105 summary logs/drive_....csv  # what the drive shows

@@ -201,8 +201,10 @@ public class DemoLink implements Link {
             for (int i = 0; i < raw.length; i += 6) {
                 r.add(Kwp.buildFrame(cat(new byte[]{0x53}, Arrays.copyOfRange(raw, i, i + 6))));
             }
-        } else if (cmd.equals("03")) {
-            r.add("NO DATA");
+        } else if (cmd.equals("03") || cmd.startsWith("09")) {
+            r.add("NO DATA"); // like a 1999 ECU: no mode 03 answer, no mode 09
+        } else if (cmd.startsWith("1A")) {
+            r.add(Kwp.buildFrame(new byte[]{0x7F, 0x1A, 0x11})); // service not supported
         } else if (cmd.startsWith("02") && cmd.length() == 6) {
             int pid = Integer.parseInt(cmd.substring(2, 4), 16);
             if (codes.isEmpty()) {

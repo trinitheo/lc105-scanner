@@ -85,6 +85,21 @@ def cmd_check(args) -> int:
     return 0
 
 
+def cmd_info(args) -> int:
+    sc = _open(args)
+    sc.connect()
+    info = sc.read_ecu_info()
+    if args.json:
+        _print(info, True)
+        return 0
+    print(f"Adapter:   {info['adapter'] or 'unknown'}")
+    for it in info["items"]:
+        print(f"{it['label']}: {it['value']}   ({it['source']})")
+    if info["note"]:
+        print(info["note"])
+    return 0
+
+
 def cmd_codes(args) -> int:
     sc = _open(args)
     sc.connect()
@@ -201,6 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("ports", help="list serial ports and find the adapter").set_defaults(fn=cmd_ports)
     sub.add_parser("check", help="connect and show what the engine computer answers").set_defaults(fn=cmd_check)
     sub.add_parser("codes", help="read stored fault codes and freeze frame").set_defaults(fn=cmd_codes)
+    sub.add_parser("info", help="ECU part number, calibration ID and VIN, if it gives them").set_defaults(fn=cmd_info)
     c = sub.add_parser("clear", help="erase fault codes (asks first)")
     c.add_argument("--yes", action="store_true")
     c.set_defaults(fn=cmd_clear)

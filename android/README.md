@@ -17,6 +17,8 @@ truck's Bluetooth ELM327 adapter (the one that shows up as **OBDII**).
 - **Codes**: reads stored codes with the Toyota request that this ECU answers
   (13 FF 00), explains each one from the 1FZ-FE manual, reads the freeze frame,
   and clears codes after asking. It refuses to clear while the engine is turning.
+  "ECU info" asks the computer for its part number, calibration ID and VIN (OBD
+  mode 09 and KWP 1A); a 1999 ECU may not say, and then it's on the ECU's label.
   "Copy adapter trace" copies every command and reply, to paste to Claude.
 - **Log**: records a drive to `Downloads/Rocinante/drive_….csv` (same format as the
   desktop tool) and summarises it when you stop: warm-up, idle, battery, fuel

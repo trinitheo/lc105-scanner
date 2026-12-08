@@ -267,6 +267,85 @@ public class CoreTest {
         assertTrue(text, text.contains("km/L"));
     }
 
+    @Test
+    public void longFrameWithLengthByte() {
+        byte[] data = ("ZZ" + "89661-60A10").getBytes();
+        data[0] = 0x5A;
+        data[1] = (byte) 0x87;
+        byte[] b = new byte[data.length + 5];
+        b[0] = (byte) 0x80; b[1] = (byte) 0xF1; b[2] = 0x13; b[3] = (byte) data.length;
+        System.arraycopy(data, 0, b, 4, data.length);
+        int sum = 0;
+        for (int i = 0; i < b.length - 1; i++) {
+            sum += b[i] & 0xFF;
+        }
+        b[b.length - 1] = (byte) sum;
+        Kwp.Frame f = Kwp.parseLine(Kwp.toHex(b));
+        assertEquals(Boolean.TRUE, f.checksumOk);
+        assertEquals("89661-60A10", Ident.textOrHex(f.data, 2));
+    }
+
+    @Test
+    public void ecuInfoFromScriptedReplies() throws IOException {
+        final java.util.Map<String, String> replies = new java.util.HashMap<String, String>();
+        replies.put("0900", Kwp.buildFrame(Kwp.hex("49000154000000")));
+        String vin = "JTEHT05J9X0012345";
+        StringBuilder v = new StringBuilder();
+        v.append(Kwp.buildFrame(cat(Kwp.hex("490201000000"), vin.substring(0, 1).getBytes())));
+        for (int n = 0; n < 4; n++) {
+            v.append('\r').append(Kwp.buildFrame(cat(new byte[]{0x49, 0x02, (byte) (n + 2)}, vin.substring(1 + 4 * n, 5 + 4 * n).getBytes())));
+        }
+        replies.put("0902", v.toString());
+        replies.put("0904", Kwp.buildFrame(cat(Kwp.hex("490401"), "3486".getBytes())) + "\r"
+                + Kwp.buildFrame(cat(Kwp.hex("490402"), "0000".getBytes())) + "\r"
+                + Kwp.buildFrame(Kwp.hex("49040300000000")));
+        replies.put("0906", Kwp.buildFrame(Kwp.hex("4906011A2B3C4D")));
+        replies.put("1A87", Kwp.buildFrame(cat(Kwp.hex("5A87"), "89661-60A10".getBytes())));
+        Link scripted = new Link() {
+            String cmd;
+
+            @Override
+            public void write(String text) {
+                cmd = text.trim();
+            }
+
+            @Override
+            public String readUntilPrompt(long timeoutMs) {
+                String r = replies.get(cmd);
+                if (r == null) {
+                    r = cmd.startsWith("1A") ? Kwp.buildFrame(Kwp.hex("7F1A12")) : "NO DATA";
+                }
+                return r + "\r\r>";
+            }
+
+            @Override
+            public void close() {}
+        };
+        List<Ident.Item> items = new Scanner(new Elm(scripted)).readEcuInfo();
+        java.util.Map<String, String> got = new java.util.HashMap<String, String>();
+        for (Ident.Item it : items) {
+            got.put(it.label, it.value);
+        }
+        assertEquals(vin, got.get("VIN"));
+        assertEquals("34860000", got.get("Calibration ID"));
+        assertEquals("1A2B3C4D", got.get("Calibration check number"));
+        assertEquals("89661-60A10", got.get("Toyota part number"));
+    }
+
+    @Test
+    public void ecuInfoDemoHasNothing() throws IOException {
+        DemoLink link = new DemoLink();
+        Scanner s = demoScanner(link);
+        s.connect();
+        assertTrue(s.readEcuInfo().isEmpty());
+    }
+
+    private static byte[] cat(byte[] a, byte[] b) {
+        byte[] r = Arrays.copyOf(a, a.length + b.length);
+        System.arraycopy(b, 0, r, a.length, b.length);
+        return r;
+    }
+
     static final class FakeLink implements Link {
         private final String reply;
 

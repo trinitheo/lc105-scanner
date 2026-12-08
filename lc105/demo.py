@@ -146,6 +146,10 @@ class DemoTransport(Transport):
             return [build_frame(b"\x53" + raw[i : i + 6]) for i in range(0, len(raw), 6)]
         if cmd == "03":
             return ["NO DATA"]
+        if cmd.startswith("09"):
+            return ["NO DATA"]  # like a 1999 ECU: no mode 09
+        if cmd.startswith("1A"):
+            return [build_frame(bytes([0x7F, 0x1A, 0x11]))]  # service not supported
         if cmd.startswith("02") and len(cmd) == 6:
             pid = int(cmd[2:4], 16)
             if not tr.codes:

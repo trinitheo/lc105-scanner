@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 
-from lc105 import dtc, pids
+from lc105 import dtc, ident, pids
 from lc105.elm import Elm327, ElmError
 from lc105.kwp import Frame, parse
 
@@ -154,6 +154,33 @@ class Scanner:
             if data is not None and len(data) >= 3 + spec.nbytes:
                 values[spec.key] = spec.decode(data[3 : 3 + spec.nbytes])
         return {"set_by": code, "values": values}
+
+    def read_ecu_info(self) -> dict:
+        """Part numbers, calibration ID and VIN, if the engine computer gives them (read-only)."""
+        items: list[dict] = []
+        m = self._find(self._request("0900"), 0x49, 0x00)
+        if m is not None:
+            mask = m[3:7] if len(m) >= 7 else m[2:6]
+            supported = pids.supported_from_mask(mask) if len(mask) == 4 else set()
+            for pid, label, kind in ident.MODE09:
+                if supported and pid not in supported:
+                    continue
+                datas = [f.data for f in self._request(f"09{pid:02X}", timeout=5.0)
+                         if f.data[:2] == bytes([0x49, pid])]
+                value = ident.assemble_mode09(datas, kind)
+                if value:
+                    items.append({"label": label, "value": value, "source": f"OBD 09{pid:02X}"})
+        for opt, label in ident.KWP_1A:
+            frames = self._request(f"1A{opt:02X}")
+            pos = self._find(frames, 0x5A, opt)
+            if pos is not None and len(pos) > 2:
+                items.append({"label": label, "value": ident.text_or_hex(pos[2:]), "source": f"KWP 1A{opt:02X}"})
+                continue
+            neg = self._find(frames, 0x7F, 0x1A)
+            if neg is not None and len(neg) >= 3 and neg[2] == 0x11:
+                break  # the ECU doesn't do service 1A at all
+        return {"adapter": self.adapter, "items": items,
+                "note": None if items else ident.NO_IDENTITY_NOTE}
 
     def clear_codes(self) -> bool:
         """Erase stored codes and freeze frame. Engine OFF, ignition ON. Only when the owner says so."""
