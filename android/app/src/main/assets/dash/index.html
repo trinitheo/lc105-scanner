@@ -71,6 +71,8 @@
   .seg { display: flex; flex-wrap: wrap; gap: 6px; }
   .seg button { border: 1px solid #ffffff2a; padding: 7px 12px; border-radius: 10px; }
   .seg button.on { border-color: var(--accent); }
+  #preset { width: 100%; margin: 6px 0 2px; padding: 10px; border-radius: 10px; border: 1px solid var(--accent);
+    background: transparent; color: var(--accent); font: inherit; font-weight: 600; }
   #paintname { font-size: 13px; color: var(--dim); margin-bottom: 8px; }
   #swatches { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .sw { width: 34px; height: 34px; border-radius: 50%; border: 2px solid #ffffff30; padding: 0; }
@@ -103,16 +105,21 @@
 <div id="shade"></div>
 <div id="sheet" role="dialog" aria-label="Customize">
   <div class="hd"><h2>Customize</h2><button class="x" id="close" aria-label="Close">×</button></div>
+  <button id="preset">Match Rocinante</button>
   <h3>View</h3><div class="seg" data-key="view"></div>
   <h3>Paint</h3>
   <div id="paintname"></div>
   <div id="swatches"></div>
+  <h3>Finish</h3><div class="seg" data-key="finish"></div>
   <h3>Tyres</h3><div class="seg" data-key="tyre"></div>
   <div class="note" id="tyrenote"></div>
+  <h3>Wheels</h3><div class="seg" data-key="wheels"></div>
+  <h3>Bumpers and lower trim</h3><div class="seg" data-key="trim"></div>
   <h3>Front bumper</h3><div class="seg" data-key="bumper"></div>
   <h3>Rear</h3><div class="seg" data-key="rear"></div>
   <h3>Back door</h3><div class="seg" data-key="door"></div>
   <h3>Roof</h3><div class="seg" data-key="roof"></div>
+  <h3>Sunroof</h3><div class="seg" data-key="sunroof"></div>
   <h3>Snorkel</h3><div class="seg" data-key="snorkel"></div>
   <h3>Lights and sky</h3><div class="seg" data-key="sky"></div>
   <div class="note">Auto follows the clock: day from 6:00 to 18:00.</div>

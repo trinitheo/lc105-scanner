@@ -11,9 +11,12 @@ truck's Bluetooth ELM327 adapter (the one that shows up as **OBDII**).
   throttle, timing, battery and a fuel estimate. It flags the truck's two known
   faults as they happen: intake air reading -40 °C (P0110) and the ECU seeing
   0 km/h while GPS says you're moving (P0500).
-- **Customize** (gear on the 3D view): view (Drive, 3/4, Side, 2D), the factory
-  paint colours or your own, tyres 31–35", steel bar and winch, tyre carrier,
-  lift-up or barn back door, roof rails, basket or platform with light bar, snorkel.
+- **Customize** (gear on the 3D view): view (Drive, 3/4, Side, 2D), Rocinante's
+  matte olive-grey wrap or the factory paint colours or your own, gloss or matte,
+  tyres 31–35", black steel or silver alloy wheels, grey or dark bumpers, steel bar
+  and winch, tyre carrier, lift-up or barn back door, bare roof, rails, basket or
+  platform with light bar, sunroof, snorkel. It starts as Rocinante; "Match
+  Rocinante" puts it back.
 - **Codes**: reads stored codes with the Toyota request that this ECU answers
   (13 FF 00), explains each one from the 1FZ-FE manual, reads the freeze frame,
   and clears codes after asking. It refuses to clear while the engine is turning.

@@ -9,6 +9,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 // ------------------------------------------------------------------ options
 // Factory colours offered on the 1998-2002 100/105 series, plus 040 (general-market white).
 const PAINTS = [
+  { code: 'ROC', name: 'Rocinante (matte olive-grey wrap)', hex: '#3b3d37' },
   { code: '040', name: 'Super White II', hex: '#f1f1ec' },
   { code: '056', name: 'Natural White', hex: '#e8e3d6' },
   { code: '1B1', name: 'Champagne Pearl', hex: '#c8b796' },
@@ -21,16 +22,23 @@ const PAINTS = [
 ];
 const OPTIONS = {
   view: [['drive', 'Drive'], ['q', '3/4'], ['side', 'Side'], ['flat', '2D']],
+  finish: [['gloss', 'Gloss'], ['matte', 'Matte']],
   tyre: [['31', '31" stock'], ['32', '32"'], ['33', '33"'], ['35', '35"']],
+  wheels: [['steel', 'Black steel'], ['alloy', 'Silver alloy']],
+  trim: [['grey', 'Grey'], ['dark', 'Dark']],
   bumper: [['stock', 'Stock'], ['steel', 'Steel bar + winch']],
   rear: [['stock', 'Stock'], ['carrier', 'Tyre carrier']],
   door: [['lift', 'Lift-up'], ['barn', 'Barn doors']],
-  roof: [['rails', 'Stock rails'], ['basket', 'Basket rack'], ['platform', 'Platform + light bar']],
+  roof: [['none', 'Bare'], ['rails', 'Stock rails'], ['basket', 'Basket rack'], ['platform', 'Platform + light bar']],
+  sunroof: [['on', 'On'], ['off', 'Off']],
   snorkel: [['off', 'Off'], ['on', 'On']],
   sky: [['auto', 'Auto'], ['day', 'Day'], ['night', 'Night']],
 };
-const DEFAULTS = { view: 'drive', paint: '040', custom: '', tyre: '31', bumper: 'stock', rear: 'stock',
-  door: 'lift', roof: 'rails', snorkel: 'off', sky: 'auto' };
+// Rocinante as she is (photo, Dec 2026): matte olive-grey wrap, black steel wheels on big
+// all-terrains, grey bumpers and lower cladding, aluminium steps, sunroof, bare roof.
+const ROCINANTE = { paint: 'ROC', custom: '', finish: 'matte', tyre: '33', wheels: 'steel', trim: 'grey',
+  bumper: 'stock', rear: 'stock', door: 'lift', roof: 'none', sunroof: 'on', snorkel: 'off' };
+const DEFAULTS = Object.assign({ view: 'drive', sky: 'auto' }, ROCINANTE);
 const STOCK_TYRE_IN = 31.2; // 275/70R16
 
 const TILES = [
@@ -314,13 +322,16 @@ const M = {
   trim: new THREE.MeshStandardMaterial({ color: 0x2b2e31, roughness: 0.75 }),
   black: new THREE.MeshStandardMaterial({ color: 0x151617, roughness: 0.6, metalness: 0.2 }),
   chrome: new THREE.MeshStandardMaterial({ color: 0xd0d4d8, roughness: 0.25, metalness: 0.9 }),
-  glass: new THREE.MeshStandardMaterial({ color: 0x0c1116, roughness: 0.12, metalness: 0.3, envMapIntensity: 0.35, side: THREE.DoubleSide }),
+  // Phong, not Standard: it ignores scene.environment, so the tinted glass stays dark
+  glass: new THREE.MeshPhongMaterial({ color: 0x0b0f13, specular: 0x333a40, shininess: 90, side: THREE.DoubleSide }),
   tyre: new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.95, flatShading: true }),
   rim: new THREE.MeshStandardMaterial({ color: 0xb9bdc1, roughness: 0.35, metalness: 0.7 }),
+  bumper: new THREE.MeshStandardMaterial({ color: 0x2b2e31, roughness: 0.85 }),
+  step: new THREE.MeshStandardMaterial({ color: 0xb4b2ac, roughness: 0.4, metalness: 0.6 }),
   plate: new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.5 }),
   head: new THREE.MeshStandardMaterial({ color: 0xdfe5ea, roughness: 0.1, metalness: 0.3, emissive: 0xfff3d6, emissiveIntensity: 0 }),
   amber: new THREE.MeshStandardMaterial({ color: 0xe8952a, roughness: 0.3, emissive: 0xff9a2a, emissiveIntensity: 0 }),
-  tail: new THREE.MeshStandardMaterial({ color: 0x8c1414, roughness: 0.3, emissive: 0xff1a1a, emissiveIntensity: 0 }),
+  tail: new THREE.MeshStandardMaterial({ color: 0x6a2218, roughness: 0.25, emissive: 0xff1a1a, emissiveIntensity: 0 }),
   bar: new THREE.MeshStandardMaterial({ color: 0xe9eef2, roughness: 0.2, emissive: 0xffffff, emissiveIntensity: 0 }),
 };
 const paintMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.35, roughness: 0.38, clearcoat: 0.6, clearcoatRoughness: 0.2 });
@@ -407,6 +418,14 @@ function buildTruck() {
   }
   const paint = cfg.custom || (PAINTS.find((p) => p.code === cfg.paint) || PAINTS[0]).hex;
   paintMat.color.set(paint);
+  const matte = cfg.finish === 'matte';
+  paintMat.roughness = matte ? 0.82 : 0.38;
+  paintMat.metalness = matte ? 0.05 : 0.35;
+  paintMat.clearcoat = matte ? 0 : 0.6;
+  M.rim.color.set(cfg.wheels === 'steel' ? 0x2e2f2c : 0xb9bdc1);
+  M.rim.metalness = cfg.wheels === 'steel' ? 0.3 : 0.7;
+  M.rim.roughness = cfg.wheels === 'steel' ? 0.6 : 0.35;
+  M.bumper.color.set(cfg.trim === 'grey' ? 0x7d7772 : 0x2b2e31);
 
   const tyreIn = cfg.tyre === '31' ? STOCK_TYRE_IN : Number(cfg.tyre);
   const R = (tyreIn * 0.0254) / 2;
@@ -507,12 +526,12 @@ function buildTruck() {
     const drum = add(body, new THREE.CylinderGeometry(0.075, 0.075, 0.42, 12), M.chrome, 0, 0.66 + r, 2.7);
     drum.rotation.z = Math.PI / 2;
   } else {
-    box(body, M.trim, 1.92, 0.34, 0.26, 0, 0.63 + r, 2.33);
+    box(body, M.bumper, 1.92, 0.34, 0.26, 0, 0.63 + r, 2.33);
     for (const sx of [1, -1]) box(body, M.head, 0.16, 0.07, 0.02, sx * 0.7, 0.56 + r, 2.465);
   }
 
   // rear
-  box(body, M.trim, 1.9, 0.24, 0.22, 0, 0.59 + r, -2.62);
+  box(body, M.bumper, 1.9, 0.24, 0.22, 0, 0.59 + r, -2.62);
   box(body, M.plate, 0.52, 0.14, 0.02, 0, 0.86 + r, -2.585);
   for (const sx of [1, -1]) {
     box(body, M.tail, 0.14, 0.32, 0.05, sx * 0.84, 0.98 + r, -2.57);
@@ -538,7 +557,8 @@ function buildTruck() {
     box(body, M.black, 0.01, belt - v0, 0.012, sx * 0.934, (belt + v0) / 2, -1.16);
     for (const u of [0.25, -0.95]) box(body, M.trim, 0.02, 0.035, 0.15, sx * 0.94, 1.17 + r, u);
     box(body, M.trim, 0.012, 0.05, 1.82, sx * 0.936, 0.62 + r, 0);
-    box(body, M.trim, 0.24, 0.05, 1.85, sx * 0.97, 0.36 + r, -0.075);
+    box(body, M.step, 0.26, 0.045, 1.85, sx * 0.97, 0.36 + r, -0.075);
+    box(body, M.bumper, 0.012, 0.16, 1.82, sx * 0.94, 0.53 + r, 0);
     box(body, M.black, 0.1, 0.05, 0.08, sx * 0.92, 1.3 + r, 0.7);
     box(body, M.black, 0.08, 0.2, 0.24, sx * 1.03, 1.33 + r, 0.7);
     for (const uc of [1.425, -1.425]) {
@@ -589,6 +609,11 @@ function buildTruck() {
     }
     box(body, M.black, 1.2, 0.09, 0.08, 0, v0 + 0.08, 0.36);
     box(body, M.bar, 1.14, 0.055, 0.012, 0, v0 + 0.08, 0.405);
+  }
+
+  if (cfg.sunroof === 'on') {
+    const v = top + 0.004, hw = 0.4;
+    quad(M.glass, [[-hw, v, -0.2], [hw, v, -0.2], [hw, v, -0.98], [-hw, v, -0.98]]);
   }
 
   // snorkel up the right-hand A-pillar
@@ -951,6 +976,12 @@ function setOpt(key, val) {
   else if (key !== 'view') buildTruck();
   buildSegs();
 }
+$('preset').onclick = () => {
+  Object.assign(cfg, ROCINANTE);
+  saveCfg();
+  buildTruck();
+  buildSegs();
+};
 $('gear').onclick = () => document.body.classList.add('cust');
 $('close').onclick = () => document.body.classList.remove('cust');
 $('shade').onclick = () => document.body.classList.remove('cust');
