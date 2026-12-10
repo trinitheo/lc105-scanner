@@ -173,7 +173,7 @@ public class Scanner {
     public Map<String, Double> snapshot() throws IOException {
         Map<String, Double> s = readMany(Pids.ALL);
         s.put("volts", elm.voltage());
-        s.put("fuel_lph_est", Pids.fuelRateLph(s.get("rpm"), s.get("map_kpa"), s.get("iat_c")));
+        s.put("fuel_lph_est", Pids.fuelRateLph(s.get("rpm"), s.get("map_kpa"), s.get("iat_c"), s.get("throttle_pct")));
         return s;
     }
 

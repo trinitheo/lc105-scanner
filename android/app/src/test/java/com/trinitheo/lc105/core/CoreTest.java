@@ -93,6 +93,8 @@ public class CoreTest {
         double idle = Pids.fuelRateLph(700.0, 30.0, 30.0);
         assertTrue("idle " + idle, idle > 1.0 && idle < 3.0);
         assertEquals(Pids.fuelRateLph(2000.0, 60.0, 30.0), Pids.fuelRateLph(2000.0, 60.0, -40.0));
+        assertEquals(Double.valueOf(0.0), Pids.fuelRateLph(2400.0, 12.0, 36.0, 11.8));
+        assertTrue(Pids.fuelRateLph(800.0, 25.0, 36.0, 11.8) > 0);
         assertTrue(Pids.iatIsFault(-40.0));
         assertTrue(Pids.iatIsFault(140.0));
         assertFalse(Pids.iatIsFault(35.0));

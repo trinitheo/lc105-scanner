@@ -72,6 +72,10 @@ def decode_monitor_status(b: bytes) -> dict:
 DISPLACEMENT_L = 4.477  # 1FZ-FE
 FUEL_DENSITY_KG_L = 0.745  # petrol
 FALLBACK_IAT_C = 30.0  # used when the intake air sensor drops out (P0110)
+# Deceleration fuel cut: with the throttle shut (the idle switch reads 11.8 % here) and the
+# engine above idle, the ECU stops injecting. 1200 rpm is a starting guess, not measured.
+CLOSED_THROTTLE_PCT = 12.5
+FUEL_CUT_RPM = 1200
 
 
 def iat_is_fault(iat_c: float | None) -> bool:
@@ -86,10 +90,14 @@ def fuel_rate_lph(
     ve: float = 0.80,
     afr: float = 14.7,
     scale: float = 1.0,
+    throttle_pct: float | None = None,
 ) -> float | None:
-    """Estimated fuel use in litres per hour. `scale` is set by calibrating against fill-ups."""
+    """Estimated fuel use in litres per hour. `scale` is set by calibrating against fill-ups.
+    Pass `throttle_pct` to zero the estimate during deceleration fuel cut."""
     if not rpm or map_kpa is None:
         return None
+    if throttle_pct is not None and throttle_pct <= CLOSED_THROTTLE_PCT and rpm >= FUEL_CUT_RPM:
+        return 0.0
     if iat_is_fault(iat_c):
         iat_c = FALLBACK_IAT_C
     air_density = (map_kpa * 1000) / (287.05 * (iat_c + 273.15))  # kg/m3

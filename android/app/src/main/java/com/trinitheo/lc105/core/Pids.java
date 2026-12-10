@@ -98,6 +98,9 @@ public final class Pids {
     public static final double DISPLACEMENT_L = 4.477; // 1FZ-FE
     public static final double FUEL_DENSITY_KG_L = 0.745;
     public static final double FALLBACK_IAT_C = 30.0;
+    /** Deceleration fuel cut: throttle shut (idle switch reads 11.8 %) and above idle. Same as pids.py. */
+    public static final double CLOSED_THROTTLE_PCT = 12.5;
+    public static final double FUEL_CUT_RPM = 1200;
 
     /** -40 °C means an open circuit, 140 °C or more a short (Toyota manual DI-28). */
     public static boolean iatIsFault(Double iat) {
@@ -106,6 +109,14 @@ public final class Pids {
 
     public static Double fuelRateLph(Double rpm, Double mapKpa, Double iatC) {
         return fuelRateLph(rpm, mapKpa, iatC, 0.80, 14.7, 1.0);
+    }
+
+    /** Estimate with the throttle reading, so deceleration fuel cut reads zero. */
+    public static Double fuelRateLph(Double rpm, Double mapKpa, Double iatC, Double throttlePct) {
+        if (rpm != null && throttlePct != null && throttlePct <= CLOSED_THROTTLE_PCT && rpm >= FUEL_CUT_RPM) {
+            return 0.0;
+        }
+        return fuelRateLph(rpm, mapKpa, iatC);
     }
 
     public static Double fuelRateLph(Double rpm, Double mapKpa, Double iatC, double ve, double afr, double scale) {

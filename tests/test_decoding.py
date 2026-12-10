@@ -120,3 +120,12 @@ def test_ecu_info_demo_says_read_the_label():
     sc.connect()
     info = sc.read_ecu_info()
     assert info["items"] == [] and "label" in info["note"]
+
+
+def test_fuel_cut_on_closed_throttle_above_idle():
+    # Coasting with the throttle shut above idle: the ECU cuts fuel, so the estimate is zero.
+    assert pids.fuel_rate_lph(2400, 12, 36, throttle_pct=11.8) == 0.0
+    # Same rpm with the throttle open is still an estimate.
+    assert pids.fuel_rate_lph(2400, 40, 36, throttle_pct=30.0) > 0
+    # Warm idle (throttle shut, below the cut rpm) is still estimated.
+    assert pids.fuel_rate_lph(800, 25, 36, throttle_pct=11.8) > 0

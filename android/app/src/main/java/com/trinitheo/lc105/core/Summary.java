@@ -24,6 +24,9 @@ public final class Summary {
     public Double distanceKmGps, kmPerLitre;
     public int gpsMovingRows, gpsMovingRowsEcuZero;
     public Double fuelAvgLph;
+    /** Engine rpm per km/h from GPS speed, median over moving rows: fixed for one gear. */
+    public Double rpmPerKmhMedian;
+    public int rpmPerKmhRows;
     public final List<String> notes = new ArrayList<String>();
 
     /** Rows from a CSV in the DriveLog format (the desktop tool's logs work too). */
@@ -178,6 +181,19 @@ public final class Summary {
             long pct = Math.round(100.0 * s.drivingRowsZeroSpeed / s.drivingRows);
             s.notes.add("While the engine was working (" + s.drivingRows + " rows), the ECU saw 0 km/h " + pct
                     + "% of the time: the speed signal from the cluster is not reaching it (P0500).");
+        }
+
+        // Gear: rpm per km/h from GPS speed (the ECU reads 0 on P0500), median over moving rows.
+        List<Double> ratios = new ArrayList<Double>();
+        for (Map<String, Double> r : rows) {
+            Double engRpm = r.get("rpm"), gpsSpeed = r.get("gps_kmh");
+            if (engRpm != null && gpsSpeed != null && engRpm >= 900 && gpsSpeed >= 15) {
+                ratios.add(engRpm / gpsSpeed);
+            }
+        }
+        if (!ratios.isEmpty()) {
+            s.rpmPerKmhMedian = r1(median(ratios));
+            s.rpmPerKmhRows = ratios.size();
         }
 
         // Fuel and distance: integrate over time.

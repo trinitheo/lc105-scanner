@@ -75,6 +75,14 @@ def summarise(rows: list[dict], fuel_scale: float = 1.0) -> dict:
         notes.append(f"While the engine was working ({len(driving)} rows), the ECU saw 0 km/h {pct}% of the time: "
                      "the speed signal from the cluster is not reaching it (P0500).")
 
+    # Gear: with the GPS speed (the ECU reads 0 on P0500), engine rpm per km/h is fixed for a
+    # gear. The median over moving rows gives the ratio of the gear the drive spent most time in.
+    ratios = [r["rpm"] / r["gps_kmh"] for r in rows
+              if r.get("rpm") and r.get("gps_kmh") and r["rpm"] >= 900 and r["gps_kmh"] >= 15]
+    if ratios:
+        out["rpm_per_kmh_median"] = round(median(ratios), 1)
+        out["rpm_per_kmh_rows"] = len(ratios)
+
     # Fuel: integrate the estimate over time.
     litres = 0.0
     for a, b in zip(rows, rows[1:]):

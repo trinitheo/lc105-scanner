@@ -104,7 +104,8 @@ class Scanner:
         """Every supported reading once, plus battery voltage and the fuel estimate."""
         snap = self.read_many([p for p in pids.PIDS if p in self.supported or not self.supported])
         snap["volts"] = self.elm.voltage()
-        snap["fuel_lph_est"] = pids.fuel_rate_lph(snap.get("rpm"), snap.get("map_kpa"), snap.get("iat_c"))
+        snap["fuel_lph_est"] = pids.fuel_rate_lph(snap.get("rpm"), snap.get("map_kpa"), snap.get("iat_c"),
+                                                   throttle_pct=snap.get("throttle_pct"))
         return snap
 
     # -- fault codes -------------------------------------------------------------

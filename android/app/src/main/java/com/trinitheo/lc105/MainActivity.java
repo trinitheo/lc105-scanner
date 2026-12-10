@@ -643,7 +643,8 @@ public class MainActivity extends Activity {
                     }
                     liveCycle++;
                     latest.putAll(vals);
-                    latest.put("fuel_lph_est", Pids.fuelRateLph(latest.get("rpm"), latest.get("map_kpa"), latest.get("iat_c")));
+                    latest.put("fuel_lph_est", Pids.fuelRateLph(latest.get("rpm"), latest.get("map_kpa"), latest.get("iat_c"),
+                            latest.get("throttle_pct")));
                     showLive(new HashMap<String, Double>(latest));
                 } else {
                     worker.postDelayed(this, 300);

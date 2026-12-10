@@ -67,7 +67,8 @@ public class DriveLog {
             vals.put("volts", scanner.elm().voltage());
         }
         latest.putAll(vals);
-        Double fuel = Pids.fuelRateLph(latest.get("rpm"), latest.get("map_kpa"), latest.get("iat_c"));
+        Double fuel = Pids.fuelRateLph(latest.get("rpm"), latest.get("map_kpa"), latest.get("iat_c"),
+                latest.get("throttle_pct"));
         vals.put("fuel_lph_est", fuel);
         vals.put("elapsed_s", elapsed);
         Gps g = gps;

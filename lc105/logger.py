@@ -50,7 +50,8 @@ def record(scanner: Scanner, out: Path, minutes: float | None = None, interval: 
                     vals.update(scanner.read_many(slow))
                     vals["volts"] = scanner.elm.voltage()
                 last.update(vals)
-                vals["fuel_lph_est"] = pids.fuel_rate_lph(last.get("rpm"), last.get("map_kpa"), last.get("iat_c"))
+                vals["fuel_lph_est"] = pids.fuel_rate_lph(last.get("rpm"), last.get("map_kpa"), last.get("iat_c"),
+                                                          throttle_pct=last.get("throttle_pct"))
                 # Slow readings are written only on the rows where they were read, so a
                 # summary counts each real reading once.
                 row = {"time": datetime.now().isoformat(timespec="seconds"), "elapsed_s": round(elapsed, 1)}
