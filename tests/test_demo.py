@@ -73,3 +73,16 @@ def test_summary_uses_gps_when_the_phone_logged_it():
     assert res["distance_km_gps"] == round(60 * 80 / 3600, 1)
     assert res["km_per_litre_est"] > 0
     assert any("While GPS showed the truck moving" in n for n in res["notes"])
+
+
+def test_resting_battery_after_switch_off_is_not_a_charging_fault():
+    from lc105.summary import summarise
+    rows = [{"time": "", "elapsed_s": float(i), "rpm": 800.0, "speed_kmh": 0.0, "map_kpa": 24.0, "load_pct": 25.0,
+             "throttle_pct": 11.8, "coolant_c": 85.0, "iat_c": 33.0, "timing_deg": 17.0, "volts": 14.1,
+             "fuel_lph_est": 2.1, "gps_kmh": 0.0} for i in range(10)]
+    rows.append({"time": "", "elapsed_s": 14.0, "rpm": None, "speed_kmh": None, "map_kpa": None, "load_pct": None,
+                 "throttle_pct": None, "coolant_c": None, "iat_c": None, "timing_deg": None, "volts": 12.7,
+                 "fuel_lph_est": None, "gps_kmh": 0.0})
+    res = summarise(rows)
+    assert res["volts_running_min"] == 14.1
+    assert not any("Voltage dipped" in n for n in res["notes"])

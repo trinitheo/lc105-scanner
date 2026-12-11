@@ -104,8 +104,13 @@ def summarise(rows: list[dict], fuel_scale: float = 1.0) -> dict:
     elif zero_speed:
         notes.append("Distance and km/L from the ECU are not reliable while P0500 is present; "
                      "log with the phone app so GPS gives the distance.")
-    if volts and min(volts) < 13.2 and (out.get("rpm_max") or 0) > 0:
-        notes.append(f"Voltage dipped to {min(volts)} V with the engine running: check the alternator and battery.")
+    # Only readings taken with the engine running count: after switch-off the adapter still
+    # reads the battery (12.4-12.8 V at rest is healthy), which is not a charging fault.
+    running = [r["volts"] for r in rows if r.get("volts") is not None and (r.get("rpm") or 0) > 400]
+    if running:
+        out["volts_running_min"] = min(running)
+    if running and min(running) < 13.2:
+        notes.append(f"Voltage dipped to {min(running)} V with the engine running: check the alternator and battery.")
     if volts and max(volts) > 14.8:
         notes.append(f"Voltage reached {max(volts)} V: possible overcharging.")
     out["notes"] = notes

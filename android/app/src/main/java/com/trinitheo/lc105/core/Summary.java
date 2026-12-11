@@ -228,8 +228,16 @@ public final class Summary {
             s.notes.add("Distance and km/L from the ECU are not reliable while P0500 is present; "
                     + "log with the phone app so GPS gives the distance.");
         }
-        if (s.voltsMin != null && s.voltsMin < 13.2 && s.rpmMax != null && s.rpmMax > 0) {
-            s.notes.add("Voltage dipped to " + s.voltsMin + " V with the engine running: check the alternator and battery.");
+        // Only readings taken with the engine running count: after switch-off the adapter still
+        // reads the battery (12.4-12.8 V at rest is healthy), which is not a charging fault.
+        Double runMin = null;
+        for (Map<String, Double> row : rows) {
+            if (row.get("volts") != null && v(row, "rpm") > 400 && (runMin == null || row.get("volts") < runMin)) {
+                runMin = row.get("volts");
+            }
+        }
+        if (runMin != null && runMin < 13.2) {
+            s.notes.add("Voltage dipped to " + runMin + " V with the engine running: check the alternator and battery.");
         }
         if (s.voltsMax != null && s.voltsMax > 14.8) {
             s.notes.add("Voltage reached " + s.voltsMax + " V: possible overcharging.");

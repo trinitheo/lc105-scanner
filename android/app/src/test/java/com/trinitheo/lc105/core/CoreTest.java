@@ -348,6 +348,16 @@ public class CoreTest {
         return r;
     }
 
+    @Test
+    public void restingBatteryAfterSwitchOffIsNotAChargingFault() throws IOException {
+        String csv = "time,elapsed_s,rpm,speed_kmh,map_kpa,load_pct,throttle_pct,coolant_c,iat_c,timing_deg,volts,fuel_lph_est,gps_kmh\n"
+                + "t,0.0,800,0,24,25,11.8,85,33,17,14.1,2.1,0\n"
+                + "t,1.0,805,0,24,25,11.8,,,,,2.1,0\n"
+                + "t,5.0,,,,,,,,,12.7,,0\n";
+        Summary sum = Summary.of(Summary.parseCsv(new StringReader(csv)));
+        assertFalse(sum.toText(), sum.toText().contains("Voltage dipped"));
+    }
+
     static final class FakeLink implements Link {
         private final String reply;
 

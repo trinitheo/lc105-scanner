@@ -9,9 +9,9 @@ Normal values are from Karl's own Car Scanner logs unless marked "manual".
 | Coolant temperature | 05 | A−40 °C | 82–84 °C warm |
 | Fuel trims (short, long) | 06, 07 | (A−128)×100/128 % | Always raw 00: **no O2 sensors**, shown as n/a |
 | Manifold pressure (MAP) | 0B | A kPa | ~99 kPa key on, engine off (that's the air pressure where it was parked); 27–31 kPa at idle |
-| Engine speed | 0C | (256A+B)/4 rpm | 650–700 warm idle; ~900+ cold |
+| Engine speed | 0C | (256A+B)/4 rpm | Manual: 600–700 at warm idle in neutral, A/C and accessories off (RM619E DI-14). Dec 2026 logs: ~805 warm idle, A/C state unknown; ~900+ cold |
 | Vehicle speed (ECU's view) | 0D | A km/h | Mostly 0 while P0500 is present |
-| Ignition timing | 0E | A/2−64 ° | ~5° at idle |
+| Ignition timing | 0E | A/2−64 ° | Manual: 0–13° BTDC at idle, same conditions (DI-14); 3° with TC–CG bridged. Mar 2026: ~5° at idle. Dec 2026: 16.5–17.5° at warm idle, to be rechecked with A/C off |
 | Intake air temperature | 0F | A−40 °C | Around air temperature or a bit above; **−40 = open circuit, 140+ = short (manual DI-28)** |
 | Throttle position | 11 | A×100/255 % | 11.8–12.2 % closed; ~78 % wide open |
 | Battery (adapter) | ATRV | V | 12.3–12.6 engine off; 14.0–14.1 running |
