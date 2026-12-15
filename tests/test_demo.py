@@ -86,3 +86,33 @@ def test_resting_battery_after_switch_off_is_not_a_charging_fault():
     res = summarise(rows)
     assert res["volts_running_min"] == 14.1
     assert not any("Voltage dipped" in n for n in res["notes"])
+
+
+def test_a_logging_gap_adds_no_distance_or_fuel():
+    # 14 Dec 2026: the app went to the background at 14:29 and the next row came 20 minutes later
+    # at 78 km/h. Integrating across that step invented 27 km and 0.7 L.
+    from lc105.summary import summarise
+    rows = [{"time": "", "elapsed_s": float(i), "rpm": 2000.0, "speed_kmh": 0.0, "map_kpa": 50.0,
+             "load_pct": 50.0, "throttle_pct": 20.0, "coolant_c": 84.0, "iat_c": 40.0, "timing_deg": 20.0,
+             "volts": 14.1, "fuel_lph_est": 12.0, "gps_kmh": 36.0} for i in range(60)]
+    rows.append(dict(rows[-1], elapsed_s=60.0, gps_kmh=78.4))
+    rows += [dict(rows[0], elapsed_s=1300.0 + i) for i in range(60)]
+    res = summarise(rows)
+    assert res["gaps"] == 1
+    assert res["gap_min"] == round(1240 / 60, 1)
+    # 119 one-second steps at 36 km/h; the 1240 s step is skipped.
+    assert res["distance_km_gps"] == round(36 * 119 / 3600, 1)
+    assert res["fuel_used_l_est"] == round(12 * 119 / 3600, 2)
+    assert any("gap" in n for n in res["notes"])
+
+
+def test_lugging_below_idle_is_not_a_charging_fault():
+    # 14 Dec 2026 21:47: 496 rpm in 4th at 13 km/h with the headlights on read 12.7 V.
+    from lc105.summary import summarise
+    rows = [{"time": "", "elapsed_s": float(i), "rpm": 1500.0, "speed_kmh": 0.0, "map_kpa": 40.0,
+             "load_pct": 40.0, "throttle_pct": 16.0, "coolant_c": 83.0, "iat_c": 37.0, "timing_deg": 18.0,
+             "volts": 14.0, "fuel_lph_est": 6.0, "gps_kmh": 30.0} for i in range(10)]
+    rows.append(dict(rows[0], elapsed_s=10.0, rpm=496.0, volts=12.7, gps_kmh=13.0))
+    res = summarise(rows)
+    assert res["volts_running_min"] == 14.0
+    assert not any("Voltage dipped" in n for n in res["notes"])

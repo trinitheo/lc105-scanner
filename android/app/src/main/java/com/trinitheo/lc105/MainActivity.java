@@ -109,6 +109,8 @@ public class MainActivity extends Activity {
     private volatile Link link;
     private volatile DemoLink demo;
     private volatile DriveLog log;
+    /** UI thread: LogService is running for the current log. */
+    private boolean serviceOn;
     private volatile int tab = 0;
     private int liveCycle = 0;
     private int errors = 0;
@@ -174,6 +176,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         stopGps();
+        LogService.stop(this);
         if (dash != null) {
             dash.destroy();
         }
@@ -420,6 +423,15 @@ public class MainActivity extends Activity {
             boolean logging = log != null;
             logButton.setText(logging ? "Stop log" : "Start log");
             logButton.setBackground(rounded(logging ? RED : CARD_HI, 10));
+            if (logging != serviceOn) {
+                // Keeps the log and GPS going when the phone locks or another app is in front.
+                serviceOn = logging;
+                if (logging) {
+                    LogService.start(MainActivity.this);
+                } else {
+                    LogService.stop(MainActivity.this);
+                }
+            }
             if (on || logging) {
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             } else {
@@ -443,6 +455,14 @@ public class MainActivity extends Activity {
             need.add(Manifest.permission.ACCESS_FINE_LOCATION);
             need.add(Manifest.permission.ACCESS_COARSE_LOCATION);
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("askedLocation", true).apply();
+        }
+        // Android 13+: the "logging" notification only shows with this. Asked once, at Connect
+        // (parked), never when a log starts.
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("askedNotify", false)) {
+            need.add(Manifest.permission.POST_NOTIFICATIONS);
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("askedNotify", true).apply();
         }
         if (!need.isEmpty()) {
             requestPermissions(need.toArray(new String[0]), REQ_BT_PERMISSION);

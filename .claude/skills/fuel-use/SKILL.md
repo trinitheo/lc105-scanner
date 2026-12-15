@@ -11,7 +11,9 @@ intake temperature (see `docs/readings.md`). It needs calibrating against real f
 ## Calibrate
 
 1. Fill the tank (same pump, to the first click). Note it.
-2. Log **every** drive until the next fill-up (`log-a-drive`). Missing drives spoil the number.
+2. Log **every** drive until the next fill-up (`log-a-drive`), start to finish. Missing drives
+   spoil the number. Check each summary's `gaps` / `gap_min`: a log with gaps (app build 9 and
+   older lost logging whenever the phone locked) under-counts both km and litres.
 3. Fill to the first click again. Litres bought = fuel used.
 4. Add up `fuel_used_l_est` across those logs (`summary --json`). Calibration scale =
    litres bought ÷ estimated litres. Save it in `logs/fuel_scale.txt`.

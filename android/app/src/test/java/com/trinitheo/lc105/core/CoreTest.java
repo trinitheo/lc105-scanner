@@ -358,6 +358,35 @@ public class CoreTest {
         assertFalse(sum.toText(), sum.toText().contains("Voltage dipped"));
     }
 
+    @Test
+    public void loggingGapAddsNoDistanceOrFuel() throws IOException {
+        // Rows from 14 Dec 2026, 14:29-14:50: the app went to the background and the next row came
+        // 20 minutes later at 78 km/h. Integrating across that step invented 27 km and 0.7 L.
+        String csv = "time,elapsed_s,rpm,speed_kmh,map_kpa,load_pct,throttle_pct,coolant_c,iat_c,timing_deg,volts,fuel_lph_est,gps_kmh\n"
+                + "2026-12-14T14:29:41,74.5,687,0,27,27.8,12.2,,,,,1.96,\n"
+                + "2026-12-14T14:29:42,75.4,690,0,27,27.8,11.8,,,,,1.96,\n"
+                + "2026-12-14T14:50:23,76.4,681,0,28,27.8,,83,43,29,14,2.06,78.4\n"
+                + "2026-12-14T14:50:24,1317.2,2734,0,59,59.2,25.9,,,,,17.44,78.4\n"
+                + "2026-12-14T14:50:25,1318.1,2852,0,60,58.4,23.9,,,,,18.5,78.8\n";
+        Summary sum = Summary.of(Summary.parseCsv(new StringReader(csv)));
+        assertEquals(1, sum.gaps);
+        assertEquals(20.7, sum.gapMin, 1e-9);
+        assertTrue(sum.distanceKmGps < 0.1);
+        assertTrue(sum.fuelUsedL <= 0.01);
+        assertTrue(sum.toText(), sum.toText().contains("min missing"));
+    }
+
+    @Test
+    public void luggingBelowIdleIsNotAChargingFault() throws IOException {
+        // 14 Dec 2026 21:47: 496 rpm in 4th at 13 km/h with the headlights on read 12.7 V.
+        String csv = "time,elapsed_s,rpm,speed_kmh,map_kpa,load_pct,throttle_pct,coolant_c,iat_c,timing_deg,volts,fuel_lph_est,gps_kmh\n"
+                + "t,0.0,1393,0,50,52.9,20,83,37,18,14.1,7.68,32.3\n"
+                + "t,1.0,665,0,33,36.9,11.8,,,,,2.42,19.7\n"
+                + "t,2.0,496,0,38,40.4,12.2,83,37,5,12.7,2.08,13.2\n";
+        Summary sum = Summary.of(Summary.parseCsv(new StringReader(csv)));
+        assertFalse(sum.toText(), sum.toText().contains("Voltage dipped"));
+    }
+
     static final class FakeLink implements Link {
         private final String reply;
 

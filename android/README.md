@@ -49,9 +49,20 @@ exact P0500 check (GPS moving, ECU at 0).
 
 ## Logging a drive
 
-Start the log before you set off and leave the app on screen; the phone stays
-awake while it records. Android may stop the app if you switch away for a long
-time. Don't use the phone while driving.
+Start the log before you set off. While it records, a "Rocinante OS is logging
+the drive" notification shows: that is a foreground service (`LogService`) that
+keeps the Bluetooth reads and GPS running with the screen locked or another app
+(Maps, music) in front. Before build 10 there was none, and Android cut GPS as
+soon as the app left the screen and froze it about a minute later, so the 14 Dec
+2026 logs have 20-minute holes and stop mid-drive.
+
+Some phones still kill background apps to save battery: set Rocinante OS's
+battery use to Unrestricted (Settings > Apps > Rocinante OS > Battery). Stop the
+log when you park. Don't use the phone while driving.
+
+The summary skips any step longer than 15 s between rows (a gap in the log) and
+says how many minutes are missing, so a gap no longer turns into invented km and
+litres.
 
 ## Building the APK
 

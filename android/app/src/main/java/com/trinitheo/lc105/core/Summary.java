@@ -27,7 +27,15 @@ public final class Summary {
     /** Engine rpm per km/h from GPS speed, median over moving rows: fixed for one gear. */
     public Double rpmPerKmhMedian;
     public int rpmPerKmhRows;
+    /** Time with readings, and stretches longer than GAP_S with none (logging stopped). */
+    public double loggedMin, gapMin;
+    public int gaps;
     public final List<String> notes = new ArrayList<String>();
+
+    /** A longer step between rows means logging stopped for a while. */
+    public static final double GAP_S = 15.0;
+    /** Bottom of the manual's idle range. */
+    public static final double RUNNING_RPM = 600;
 
     /** Rows from a CSV in the DriveLog format (the desktop tool's logs work too). */
     public static List<Map<String, Double>> parseCsv(Reader r) throws IOException {
@@ -196,23 +204,44 @@ public final class Summary {
             s.rpmPerKmhRows = ratios.size();
         }
 
-        // Fuel and distance: integrate over time.
-        double litres = 0, km = 0, gpsKm = 0;
+        // Fuel and distance: integrate over time, but only across normal steps. A step longer than
+        // GAP_S means the phone stopped logging for a while (app in the background, Bluetooth stall):
+        // nothing is known about that stretch, so it is left out and reported as a gap.
+        double litres = 0, km = 0, gpsKm = 0, loggedS = 0, gapS = 0;
         boolean hasGps = false;
+        for (Map<String, Double> r : rows) {
+            if (r.get("gps_kmh") != null) {
+                hasGps = true;
+                break;
+            }
+        }
         for (int i = 0; i + 1 < rows.size(); i++) {
             Map<String, Double> a = rows.get(i), b = rows.get(i + 1);
             if (a.get("elapsed_s") == null || b.get("elapsed_s") == null) {
                 continue;
             }
             double dt = v(b, "elapsed_s") - v(a, "elapsed_s");
+            if (dt <= 0) {
+                continue;
+            }
+            if (dt > GAP_S) {
+                s.gaps++;
+                gapS += dt;
+                continue;
+            }
+            loggedS += dt;
             if (a.get("fuel_lph_est") != null) {
                 litres += v(a, "fuel_lph_est") * dt / 3600;
             }
             km += v(a, "speed_kmh") * dt / 3600;
-            if (a.get("gps_kmh") != null) {
-                hasGps = true;
-                gpsKm += v(a, "gps_kmh") * dt / 3600;
-            }
+            gpsKm += v(a, "gps_kmh") * dt / 3600;
+        }
+        s.loggedMin = r1(loggedS / 60);
+        s.gapMin = r1(gapS / 60);
+        if (s.gaps > 0) {
+            s.notes.add(String.format(Locale.ROOT, "The log has %d gap(s) totalling %.1f min with no readings (the phone "
+                    + "stopped logging, usually because the app went to the background): distance and fuel cover only "
+                    + "the logged part.", s.gaps, gapS / 60));
         }
         if (hasGps) {
             s.distanceKmGps = r1(gpsKm);
@@ -221,18 +250,19 @@ public final class Summary {
             }
         }
         s.fuelUsedL = r2(litres);
-        double hours = (t1 - t0) / 3600;
+        double hours = loggedS / 3600;
         s.fuelAvgLph = hours > 0 ? r2(litres / hours) : null;
         s.distanceKmFromEcu = r1(km);
         if (!hasGps && s.drivingRowsZeroSpeed > 0) {
             s.notes.add("Distance and km/L from the ECU are not reliable while P0500 is present; "
                     + "log with the phone app so GPS gives the distance.");
         }
-        // Only readings taken with the engine running count: after switch-off the adapter still
-        // reads the battery (12.4-12.8 V at rest is healthy), which is not a charging fault.
+        // Only readings taken with the engine running at idle speed or above count: after switch-off
+        // the adapter still reads the battery (12.4-12.8 V at rest is healthy), and when the engine is
+        // lugged below idle (500 rpm with the lights on) the alternator turns too slowly to charge fully.
         Double runMin = null;
         for (Map<String, Double> row : rows) {
-            if (row.get("volts") != null && v(row, "rpm") > 400 && (runMin == null || row.get("volts") < runMin)) {
+            if (row.get("volts") != null && v(row, "rpm") >= RUNNING_RPM && (runMin == null || row.get("volts") < runMin)) {
                 runMin = row.get("volts");
             }
         }
@@ -256,7 +286,11 @@ public final class Summary {
     /** Plain text for the Log screen. */
     public String toText() {
         StringBuilder sb = new StringBuilder();
-        sb.append(String.format(Locale.ROOT, "%d rows, %s\n", rows, n(durationMin, " min")));
+        sb.append(String.format(Locale.ROOT, "%d rows, %s", rows, n(durationMin, " min")));
+        if (gaps > 0) {
+            sb.append(String.format(Locale.ROOT, " (%.1f min logged, %.1f min missing)", loggedMin, gapMin));
+        }
+        sb.append('\n');
         sb.append("Coolant ").append(n(coolantStart, "")).append(" → ").append(n(coolantEnd, " °C"))
                 .append(" (max ").append(n(coolantMax, " °C")).append(")");
         if (warmupTo80Min != null) {
