@@ -64,6 +64,20 @@ The summary skips any step longer than 15 s between rows (a gap in the log) and
 says how many minutes are missing, so a gap no longer turns into invented km and
 litres.
 
+## Home-screen widget
+
+Long-press the home screen, Widgets, Rocinante OS. It resizes from 2 x 1 to 4 x 2 and more.
+
+- **Start log / Stop log**: opens the app, connects to the adapter used last time and starts
+  the log (or stops it and shows the summary). Wait for the "logging the drive" notification
+  before switching away: the first connection needs the app on screen.
+- **Live readings** while connected: speed, rpm, coolant, battery, and fuel economy since the
+  log started (GPS km over the estimated litres, in km/L and US mpg).
+- **Last drive**: date, distance and km/L of the last saved log.
+
+The app pushes what the widget shows (`RocinanteWidget.setLive`, at most every 3 s); the
+widget has no timer of its own. The 3D Live screen has the same fuel-economy tile.
+
 ## Building the APK
 
 **GitHub (no setup):** pushing to `main` runs `.github/workflows/android.yml`,

@@ -387,6 +387,47 @@ public class CoreTest {
         assertFalse(sum.toText(), sum.toText().contains("Voltage dipped"));
     }
 
+    @Test
+    public void economyAddsDistanceAndFuelButSkipsGaps() {
+        Economy e = new Economy();
+        for (int i = 0; i <= 120; i++) {
+            e.add(i, 60.0, 12.0); // 60 km/h on 12 L/h for two minutes: 2 km, 0.4 L
+        }
+        e.add(120 + 1200, 78.0, 15.0); // the app was frozen for 20 minutes: adds nothing
+        e.add(120 + 1201, 78.0, 15.0);
+        assertEquals(2.0 + 78.0 / 3600, e.km(), 1e-9);
+        assertEquals(0.4 + 15.0 / 3600, e.litres(), 1e-9);
+        assertEquals(e.km() / e.litres(), e.kmPerLitre(), 1e-9);
+        assertEquals(12.0, Economy.mpgUs(5.1), 0.01);
+    }
+
+    @Test
+    public void economyNowNeedsMovementAndFuel() {
+        assertNull(Economy.now(0.0, 2.1));    // idling
+        assertNull(Economy.now(60.0, 0.0));   // fuel cut on the overrun
+        assertNull(Economy.now(null, 9.0));   // no GPS fix
+        assertEquals(5.0, Economy.now(60.0, 12.0), 1e-9);
+        assertNull(new Economy().kmPerLitre());
+    }
+
+    @Test
+    public void lastDriveSurvivesStorage() throws IOException {
+        String csv = "time,elapsed_s,rpm,speed_kmh,map_kpa,load_pct,throttle_pct,coolant_c,iat_c,timing_deg,volts,fuel_lph_est,gps_kmh\n";
+        StringBuilder sb = new StringBuilder(csv);
+        for (int i = 0; i <= 600; i++) {
+            sb.append("t,").append(i).append(",2500,0,55,56,24,82,35,28,14.1,16.0,90\n");
+        }
+        Summary s = Summary.of(Summary.parseCsv(new StringReader(sb.toString())));
+        LastDrive d = LastDrive.decode(LastDrive.of(s, 1797294000000L).encode());
+        assertNotNull(d);
+        assertEquals(15.0, d.km, 0.05);
+        assertEquals(s.kmPerLitre, d.kmPerLitre, 1e-9);
+        String line = d.line(java.util.Locale.UK);
+        assertTrue(line, line.contains("15.0 km") && line.contains("km/L") && line.contains("mpg"));
+        assertNull(LastDrive.decode("rubbish"));
+        assertNull(LastDrive.decode(null));
+    }
+
     static final class FakeLink implements Link {
         private final String reply;
 

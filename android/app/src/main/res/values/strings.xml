@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Rocinante OS</string>
+    <string name="widget_name">Rocinante</string>
+    <string name="widget_description">Start and stop drive logs, live readings, and your last drive\'s fuel economy.</string>
+    <string name="widget_idle">Not connected</string>
+    <string name="widget_start">▶ Log</string>
+    <string name="widget_no_drives">No drives logged yet</string>
 </resources>

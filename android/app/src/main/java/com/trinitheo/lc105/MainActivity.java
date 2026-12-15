@@ -47,6 +47,8 @@ import android.widget.Toast;
 
 import com.trinitheo.lc105.core.DemoLink;
 import com.trinitheo.lc105.core.DriveLog;
+import com.trinitheo.lc105.core.Economy;
+import com.trinitheo.lc105.core.LastDrive;
 import com.trinitheo.lc105.core.Dtc;
 import com.trinitheo.lc105.core.Elm;
 import com.trinitheo.lc105.core.Link;
@@ -116,6 +118,13 @@ public class MainActivity extends Activity {
     private int errors = 0;
     private final Map<String, Double> latest = new HashMap<String, Double>();
     private final Motion motion = new Motion();
+    /** Fuel economy since connecting, or since the log started. */
+    private final Economy economy = new Economy();
+    private volatile Double kmplNow;
+    /** Latest value of each reading, for the widget (volts come every few rows). */
+    private final Map<String, Double> widgetVals = new HashMap<String, Double>();
+    /** Set when the widget asked for a log and the adapter is still being connected. */
+    private volatile long startLogRequestedMs;
     // GPS speed from the phone (main thread writes, worker reads)
     private volatile double gpsKmh = -1;
     private volatile long gpsAtMs = 0;
@@ -153,6 +162,14 @@ public class MainActivity extends Activity {
         showTab(0);
         setStatus("Not connected. Ignition ON, adapter in the port under the dash, then Connect.", DIM);
         refreshButtons();
+        handleWidgetIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleWidgetIntent(intent);
     }
 
     @Override
@@ -177,6 +194,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         stopGps();
         LogService.stop(this);
+        RocinanteWidget.setLive(this, false, false, null, null, null, true);
         if (dash != null) {
             dash.destroy();
         }
@@ -440,7 +458,88 @@ public class MainActivity extends Activity {
             boolean canShare = logUri != null && "content".equals(logUri.getScheme()) && !logging;
             shareButton.setEnabled(canShare);
             shareButton.setAlpha(canShare ? 1f : 0.4f);
+            pushWidget(true);
         });
+    }
+
+    // ------------------------------------------------------------------ home-screen widget
+    /** UI thread. The widget's Start/Stop log button opens the app with this action. */
+    private void handleWidgetIntent(Intent i) {
+        if (i == null || !RocinanteWidget.ACTION_TOGGLE_LOG.equals(i.getAction())) {
+            return;
+        }
+        i.setAction(null); // handled: don't run again if the activity is recreated
+        ui.post(() -> {
+            showTab(2);
+            if (log != null) {
+                worker.post(this::finishLog);
+            } else if (scanner != null) {
+                toggleLog();
+            } else {
+                startLogRequestedMs = SystemClock.elapsedRealtime();
+                if (link == null) {
+                    connectLast();
+                }
+                pushWidget(true);
+            }
+        });
+    }
+
+    /** UI thread: connect straight to the adapter used last time, or fall back to the picker. */
+    @SuppressWarnings("MissingPermission")
+    private void connectLast() {
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            onConnectClicked();
+            return;
+        }
+        BluetoothManager bm = getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+        if (adapter == null || !adapter.isEnabled()) {
+            onConnectClicked();
+            return;
+        }
+        String last = getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_DEVICE, "");
+        Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+        if (bonded != null) {
+            for (BluetoothDevice d : bonded) {
+                if (d.getAddress().equals(last)) {
+                    connectTo(d);
+                    return;
+                }
+            }
+        }
+        onConnectClicked();
+    }
+
+    /** Any thread: tell the widget what is going on. Throttled unless force. */
+    private void pushWidget(boolean force) {
+        boolean on = scanner != null;
+        boolean logging = log != null;
+        String st;
+        if (logging) {
+            long sec = (System.currentTimeMillis() - logStartMs) / 1000;
+            st = String.format(Locale.ROOT, "● Logging %d:%02d", sec / 60, sec % 60);
+        } else if (on) {
+            st = demo != null ? "Demo truck" : "Connected";
+        } else if (link != null || startLogRequestedMs != 0) {
+            st = "Connecting…";
+        } else {
+            st = "Not connected";
+        }
+        String readings = null, eco = null;
+        if (on) {
+            Map<String, Double> w;
+            synchronized (widgetVals) {
+                w = new HashMap<String, Double>(widgetVals);
+            }
+            readings = fmt(motion.speedKmh(), "0") + " km/h · " + fmt(w.get("rpm"), "0") + " rpm · "
+                    + fmt(w.get("coolant_c"), "0") + " °C · " + fmt(w.get("volts"), "1") + " V";
+            Double trip = economy.kmPerLitre();
+            eco = (logging ? "This log " : "Since connecting ") + (trip == null ? "–" : Economy.text(trip))
+                    + String.format(Locale.ROOT, " · %.1f km", economy.km());
+        }
+        RocinanteWidget.setLive(this, on, logging, st, readings, eco, force);
     }
 
     // ------------------------------------------------------------------ connecting
@@ -564,7 +663,9 @@ public class MainActivity extends Activity {
                 Link l = BtLink.open(device);
                 startSession(l, null);
             } catch (IOException e) {
+                startLogRequestedMs = 0;
                 setStatus(e.getMessage(), RED);
+                pushWidget(true);
             }
         });
     }
@@ -602,6 +703,11 @@ public class MainActivity extends Activity {
                 ui.post(this::startGps);
             }
             latest.clear();
+            synchronized (widgetVals) {
+                widgetVals.clear();
+            }
+            economy.reset();
+            kmplNow = null;
             liveCycle = 0;
             errors = 0;
             String volts = info.volts == null ? "" : String.format(Locale.ROOT, " · %.1f V", info.volts);
@@ -610,6 +716,15 @@ public class MainActivity extends Activity {
             refreshButtons();
             worker.removeCallbacks(loop);
             worker.post(loop);
+            long asked = startLogRequestedMs;
+            startLogRequestedMs = 0;
+            if (asked != 0 && SystemClock.elapsedRealtime() - asked < 120_000) {
+                ui.post(() -> {
+                    if (log == null && scanner != null) {
+                        toggleLog();
+                    }
+                });
+            }
         } catch (IOException e) {
             closeSession(e.getMessage());
         }
@@ -621,6 +736,7 @@ public class MainActivity extends Activity {
 
     /** Worker thread. */
     private void closeSession(String message) {
+        startLogRequestedMs = 0;
         worker.removeCallbacks(loop);
         if (log != null) {
             finishLog();
@@ -710,7 +826,18 @@ public class MainActivity extends Activity {
         vals.put("gps_kmh", gps);
         motion.update(SystemClock.elapsedRealtime() / 1000.0, vals.get("rpm"), vals.get("load_pct"),
                 vals.get("speed_kmh"), gps);
+        Double lph = vals.get("fuel_lph_est");
+        economy.add(SystemClock.elapsedRealtime() / 1000.0, gps, lph);
+        kmplNow = Economy.now(gps, lph);
+        synchronized (widgetVals) {
+            for (Map.Entry<String, Double> e : vals.entrySet()) {
+                if (e.getValue() != null) {
+                    widgetVals.put(e.getKey(), e.getValue());
+                }
+            }
+        }
         pushDash(vals);
+        pushWidget(false);
     }
 
     /** Send the readings to the page; null means not connected. */
@@ -729,6 +856,14 @@ public class MainActivity extends Activity {
                     o.put("speed", sp.doubleValue());
                 }
                 o.put("speedSrc", motion.source());
+                Double now = kmplNow, trip = economy.kmPerLitre();
+                if (now != null) {
+                    o.put("kmpl_now", now.doubleValue());
+                }
+                if (trip != null) {
+                    o.put("kmpl_trip", trip.doubleValue());
+                }
+                o.put("trip_km", economy.km());
                 for (Map.Entry<String, Double> e : vals.entrySet()) {
                     Double v = e.getValue();
                     if (v != null && !v.isNaN() && !v.isInfinite()) {
@@ -999,6 +1134,7 @@ public class MainActivity extends Activity {
             try {
                 DriveLog dl = new DriveLog(scanner, new OutputStreamWriter(os, "UTF-8"));
                 dl.gps = this::gpsNow;
+                economy.reset();
                 log = dl;
                 refreshButtons();
             } catch (IOException | RuntimeException e) {
@@ -1028,6 +1164,8 @@ public class MainActivity extends Activity {
         }
         l.close();
         final Summary s = Summary.of(l.rows);
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(RocinanteWidget.PREF_LAST_DRIVE, LastDrive.of(s, System.currentTimeMillis()).encode()).apply();
         ui.post(() -> {
             logStatus.setText("Saved: " + logPlace);
             logStatus.setTextColor(DIM);

@@ -43,6 +43,7 @@ const DEFAULTS = Object.assign({ view: 'drive', sky: 'auto' }, ROCINANTE);
 const STOCK_TYRE_IN = 31.2; // 275/70R16
 
 const TILES = [
+  ['kmpl_trip', 'Fuel economy (estimate)', 'km/L', 1],
   ['rpm', 'Engine speed', 'rpm', 0], ['speed_kmh', 'Speed (ECU)', 'km/h', 0],
   ['coolant_c', 'Coolant', '°C', 0], ['iat_c', 'Intake air', '°C', 0],
   ['map_kpa', 'Manifold pressure', 'kPa', 0], ['load_pct', 'Engine load', '%', 0],
@@ -1035,6 +1036,12 @@ function renderHud() {
       cls = 'warn'; note = `km/h · GPS says ${fmt(S.gps_kmh, 0)} (P0500)`;
     } else if (key === 'speed_kmh' && v === 0 && (S.rpm || 0) > 1500 && (S.load_pct || 0) > 35) {
       cls = 'warn'; note = 'km/h · 0 while driving (P0500)';
+    } else if (key === 'kmpl_trip') {
+      // GPS distance over the estimated litres since connecting (or since the log started).
+      const parts = [];
+      if (v != null) parts.push(`${fmt(v * 2.352145, 1)} mpg`);
+      if (S.kmpl_now != null) parts.push(`now ${fmt(S.kmpl_now, 1)}`);
+      note = parts.length ? `km/L · ${parts.join(' · ')}` : (S.conn === 'none' ? 'km/L' : 'km/L · after ½ km of driving');
     } else if (key === 'coolant_c' && v != null && v >= 105) {
       cls = 'bad'; note = '°C · hot';
     } else if (key === 'volts' && v != null) {
@@ -1140,7 +1147,7 @@ function startSim(mode) {
       gps = 62 + 8 * Math.sin(st / 6);
       Object.assign(s, { rpm: 2150 + 120 * Math.sin(st / 5), map_kpa: 58, load_pct: 46, throttle_pct: 24, coolant_c: 86,
         iat_c: Math.random() < 0.06 ? -40 : 35, timing_deg: 22, volts: 14.1, fuel_lph_est: 9.6, speed_kmh: 0,
-        gps_kmh: gps, speed: gps, speedSrc: 'GPS' });
+        gps_kmh: gps, speed: gps, speedSrc: 'GPS', kmpl_now: gps / 9.6, kmpl_trip: 5.4, trip_km: st / 60 });
     }
     window.lc105.update(s);
   };
