@@ -428,6 +428,86 @@ public class CoreTest {
         assertNull(LastDrive.decode(null));
     }
 
+    @Test
+    public void autoConnectRetriesTheAdapterOnceAMinute() {
+        AutoConnect a = new AutoConnect();
+        assertTrue(a.shouldTryAdapter(0));
+        a.adapterFailed(0);
+        assertFalse(a.shouldTryAdapter(59));
+        assertTrue(a.shouldTryAdapter(60));
+        a.adapterOpened(60);
+        a.adapterLost(100);
+        assertFalse(a.shouldTryAdapter(104));
+        assertTrue(a.shouldTryAdapter(105));
+    }
+
+    @Test
+    public void autoConnectWakesTheEcuFastThenOnlyWhenCharging() {
+        AutoConnect a = new AutoConnect();
+        a.adapterOpened(0);
+        assertTrue(a.shouldWakeEcu(0, 12.6, false));
+        a.ecuTried(0);
+        assertFalse(a.shouldWakeEcu(14, 12.6, false));
+        assertTrue(a.shouldWakeEcu(15, 12.6, false));      // every 15 s at first
+        a.ecuTried(400);
+        assertFalse(a.shouldWakeEcu(1000, 12.6, false));   // parked over 5 min: leave it alone...
+        assertTrue(a.shouldWakeEcu(1000, 12.6, true));     // ...unless the app is open
+        assertFalse(a.shouldWakeEcu(1000, null, false));
+        a.ecuTried(1000);
+        assertFalse(a.shouldWakeEcu(1005, 14.1, false));   // never closer than 8 s
+        assertTrue(a.shouldWakeEcu(1008, 14.1, false));    // alternator charging: engine running, try now
+        assertEquals(60.0, a.checkEvery(1008, false), 0);    // parked: battery check once a minute
+        assertEquals(15.0, a.checkEvery(1008, true), 0);
+    }
+
+    @Test
+    public void autoConnectLogsEveryDriveAndStopsAtSwitchOff() {
+        AutoConnect a = new AutoConnect();
+        a.adapterOpened(0);
+        a.ecuLive(10);
+        assertEquals(AutoConnect.Decision.NONE, a.onReading(11, 0.0, false));     // ignition on, engine off
+        assertEquals(AutoConnect.Decision.START_LOG, a.onReading(20, 820.0, false)); // engine started
+        assertEquals(AutoConnect.Decision.NONE, a.onReading(21, 2100.0, true));
+        assertEquals(AutoConnect.Decision.NONE, a.onReading(599, 760.0, true));     // parked, about to switch off
+        assertEquals(AutoConnect.Decision.NONE, a.onReading(600, null, true));      // one missed reply
+        assertEquals(AutoConnect.Decision.NONE, a.onReading(606, null, true));
+        assertEquals(AutoConnect.Decision.STOP_LOG, a.onReading(607, null, true));  // 8 s of silence: switched off
+        // next ignition: wake again, new log
+        a.ecuLive(900);
+        assertEquals(AutoConnect.Decision.START_LOG, a.onReading(905, 700.0, false));
+    }
+
+    @Test
+    public void autoConnectEndsItsOwnLogAfterTwoMinutesEngineOffButNotAHandStartedOne() {
+        AutoConnect a = new AutoConnect();
+        a.ecuLive(0);
+        assertEquals(AutoConnect.Decision.START_LOG, a.onReading(1, 800.0, false));
+        assertEquals(AutoConnect.Decision.NONE, a.onReading(2, 0.0, true));
+        assertEquals(AutoConnect.Decision.NONE, a.onReading(121, 0.0, true));
+        assertEquals(AutoConnect.Decision.STOP_LOG, a.onReading(122, 0.0, true));
+        // a log started by hand with the engine off stays on
+        AutoConnect b = new AutoConnect();
+        b.ecuLive(0);
+        assertEquals(AutoConnect.Decision.NONE, b.onReading(1, 0.0, true));
+        assertEquals(AutoConnect.Decision.NONE, b.onReading(500, 0.0, true));
+    }
+
+    @Test
+    public void autoConnectRespectsAStopByHandUntilTheEngineStops() {
+        AutoConnect a = new AutoConnect();
+        a.ecuLive(0);
+        assertEquals(AutoConnect.Decision.START_LOG, a.onReading(1, 900.0, false));
+        a.logStoppedByHand();
+        assertEquals(AutoConnect.Decision.NONE, a.onReading(2, 2000.0, false));
+        assertEquals(AutoConnect.Decision.NONE, a.onReading(3, 0.0, false));          // engine stopped
+        assertEquals(AutoConnect.Decision.START_LOG, a.onReading(4, 850.0, false));  // started again: log
+        AutoConnect off = new AutoConnect();
+        off.autoLog = false;
+        off.ecuLive(0);
+        assertEquals(AutoConnect.Decision.NONE, off.onReading(1, 900.0, false));
+        assertEquals(AutoConnect.Decision.ECU_GONE, off.onReading(20, null, false));
+    }
+
     static final class FakeLink implements Link {
         private final String reply;
 

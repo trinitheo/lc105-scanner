@@ -47,22 +47,42 @@ judges driving from the engine (high rpm under load) and shows no speed number.
 Logs get a `gps_kmh` column, so the summary can give real distance, km/L and an
 exact P0500 check (GPS moving, ECU at 0).
 
-## Logging a drive
+## Auto-connect: every drive logs by itself
 
-Start the log before you set off. While it records, a "Rocinante OS is logging
-the drive" notification shows: that is a foreground service (`LogService`) that
-keeps the Bluetooth reads and GPS running with the screen locked or another app
-(Maps, music) in front. Before build 10 there was none, and Android cut GPS as
-soon as the app left the screen and froze it about a minute later, so the 14 Dec
-2026 logs have 20-minute holes and stop mid-drive.
+Tick **Auto-connect** under the Connect buttons (after choosing the adapter once with
+Connect). The adapter sits in DLC3 with battery power all the time, so from then on:
 
-Some phones still kill background apps to save battery: set Rocinante OS's
-battery use to Unrestricted (Settings > Apps > Rocinante OS > Battery). Stop the
-log when you park. Don't use the phone while driving.
+1. **Near the truck**, the phone connects to the adapter by itself (it looks about once a
+   minute; a notification says "Waiting for the truck").
+2. **Ignition on**: within about 15 seconds it wakes the engine computer. After the truck has
+   been parked near the phone for 5 minutes (overnight at home, say) it only checks the battery
+   voltage once a minute, and wakes the engine computer when the alternator starts charging.
+3. **Engine running**: a log starts by itself, with GPS.
+4. **Switch off**: the engine computer stops answering; after 8 seconds the log is saved and the
+   adapter stays connected for the next drive. Engine stopped but ignition left on for two
+   minutes also ends a log that started itself.
 
-The summary skips any step longer than 15 s between rows (a gap in the log) and
-says how many minutes are missing, so a gap no longer turns into invented km and
-litres.
+Stop log by hand and it won't start another until the engine has stopped. Disconnect turns
+auto-connect off. It starts again after the phone restarts or the app is updated.
+
+When you tick it, the app asks for: Nearby devices (Bluetooth), precise location, notifications,
+location "Allow all the time" (so drives that start with the app closed still get GPS speed:
+the engine computer reads 0 km/h with P0500), and to ignore battery optimisation (so the
+once-a-minute check runs on time while the phone sleeps).
+
+How it's built: `TruckSession` holds the connection, polling, logs, GPS and auto-connect, and
+`TruckService` (a foreground service with the notification) keeps it running with the app
+closed. `core/AutoConnect` makes the timing decisions and has unit tests. `MainActivity` is
+only the screen.
+
+## Logging a drive by hand
+
+Start log on the Log tab, or on the home-screen widget. It keeps recording with the screen
+locked or another app (Maps, music) in front. Some phones still kill background apps to save
+battery: set Rocinante OS's battery use to Unrestricted. Don't use the phone while driving.
+
+The summary skips any step longer than 15 s between rows (a gap in the log) and says how many
+minutes are missing, so a gap never turns into invented km and litres.
 
 ## Home-screen widget
 

@@ -83,7 +83,7 @@ ESP32 box with a confirm-on-phone step.
   fuel estimate, `dtc.py` code meanings, `demo.py` pretend truck, `logger.py`, `summary.py`, `cli.py`).
 - `android/`: the Android app. `core/` is a plain-Java port of `lc105/` (same protocol, decoding,
   demo truck, log format and summary); keep the two in step when the protocol knowledge changes.
-  `MainActivity.java` is the UI, `BtLink.java` the Bluetooth link. Tests: `./gradlew testDebugUnitTest`.
+  `TruckSession.java` holds the connection, logs and auto-connect (kept alive by `TruckService`), `MainActivity.java` is the screen, `RocinanteWidget.java` the home-screen widget, `BtLink.java` the Bluetooth link. Tests: `./gradlew testDebugUnitTest`.
   `.github/workflows/android.yml` builds the APK and publishes it as a GitHub release.
 - `dashboard/`: the app's 3D Live screen (three.js), bundled into `android/app/src/main/assets/dash`
   by `npm run build`. Its truck model follows the FZJ105's real dimensions; check changes with

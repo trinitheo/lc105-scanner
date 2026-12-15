@@ -8,26 +8,18 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.location.Location;
-import android.location.LocationListener;
-import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.Handler;
-import android.os.HandlerThread;
 import android.os.Looper;
-import android.os.SystemClock;
-import android.provider.MediaStore;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -46,100 +38,58 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.trinitheo.lc105.core.DemoLink;
-import com.trinitheo.lc105.core.DriveLog;
-import com.trinitheo.lc105.core.Economy;
-import com.trinitheo.lc105.core.LastDrive;
 import com.trinitheo.lc105.core.Dtc;
-import com.trinitheo.lc105.core.Elm;
-import com.trinitheo.lc105.core.Link;
-import com.trinitheo.lc105.core.Motion;
 import com.trinitheo.lc105.core.Pids;
 import com.trinitheo.lc105.core.Scanner;
 import com.trinitheo.lc105.core.Summary;
 
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.io.OutputStreamWriter;
-import java.text.SimpleDateFormat;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import org.json.JSONException;
-import org.json.JSONObject;
-
 /**
- * Rocinante OS: live readings, fault codes and drive logs for Karl's 1999 Land Cruiser
- * (1FZ-FE, K-line). Read-only apart from "Clear codes", which asks first and refuses while
- * the engine is turning. All adapter work happens on one background thread.
+ * Rocinante OS: the screen. Live readings (3D dashboard), fault codes and drive logs for Karl's
+ * 1999 Land Cruiser (1FZ-FE, K-line). The connection itself lives in {@link TruckSession}, kept
+ * running by {@link TruckService}, so logging and auto-connect carry on with this closed.
+ * Read-only apart from "Clear codes", which asks first and refuses while the engine is turning.
  */
 public class MainActivity extends Activity {
     private static final int REQ_BT_PERMISSION = 1;
     private static final int REQ_BT_ENABLE = 2;
     private static final int REQ_OPEN_LOG = 3;
-    private static final String PREFS = "lc105";
-    private static final String PREF_DEVICE = "device";
+    private static final int REQ_AUTO_PERMISSION = 4;
+    private static final int REQ_BACKGROUND_LOCATION = 5;
+    private static final String PREFS = TruckSession.PREFS;
+    private static final String PREF_DEVICE = TruckSession.PREF_DEVICE;
     private static final String PREF_DASH = "dash";
-    private static final long GPS_FRESH_MS = 4000;
 
     // colours
     private static final int BG = 0xFF101316;
     private static final int CARD = 0xFF1B2025;
     private static final int CARD_HI = 0xFF262D34;
     private static final int TEXT = 0xFFE8EAED;
-    private static final int DIM = 0xFF98A0A8;
-    private static final int ACCENT = 0xFFF2A93B;
-    private static final int RED = 0xFFE5534B;
-    private static final int GREEN = 0xFF57AB5A;
+    private static final int DIM = TruckSession.DIM;
+    private static final int ACCENT = TruckSession.ACCENT;
+    private static final int RED = TruckSession.RED;
+    private static final int GREEN = TruckSession.GREEN;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private HandlerThread workerThread;
-    private Handler worker;
-
-    // Touched only on the worker thread (volatile so the UI can read them for button states).
-    private volatile Scanner scanner;
-    private volatile Link link;
-    private volatile DemoLink demo;
-    private volatile DriveLog log;
-    /** UI thread: LogService is running for the current log. */
-    private boolean serviceOn;
+    private TruckSession session;
     private volatile int tab = 0;
-    private int liveCycle = 0;
-    private int errors = 0;
-    private final Map<String, Double> latest = new HashMap<String, Double>();
-    private final Motion motion = new Motion();
-    /** Fuel economy since connecting, or since the log started. */
-    private final Economy economy = new Economy();
-    private volatile Double kmplNow;
-    /** Latest value of each reading, for the widget (volts come every few rows). */
-    private final Map<String, Double> widgetVals = new HashMap<String, Double>();
-    /** Set when the widget asked for a log and the adapter is still being connected. */
-    private volatile long startLogRequestedMs;
-    // GPS speed from the phone (main thread writes, worker reads)
-    private volatile double gpsKmh = -1;
-    private volatile long gpsAtMs = 0;
-    private LocationManager locationManager;
-    private boolean gpsOn = false;
-    private final ArrayDeque<String> trace = new ArrayDeque<String>();
-
-    private Uri logUri;
-    private String logPlace;
-    private long logStartMs;
+    private boolean resumed;
 
     // views
     private TextView status;
     private View statusDot;
     private Button connectBtn, demoBtn, disconnectBtn;
+    private CheckBox autoBox;
+    private boolean settingAutoBox;
     private final Button[] tabButtons = new Button[3];
     private final View[] pages = new View[3];
     private WebView dash;
@@ -149,19 +99,59 @@ public class MainActivity extends Activity {
     private TextView logStatus, logSummary;
     private Button logButton, shareButton;
 
+    /** What the session tells the screen; every call comes on the main thread. */
+    private final TruckSession.Screen screen = new TruckSession.Screen() {
+        @Override
+        public void onStatus(String text, int color) {
+            status.setText(text);
+            statusDot.setBackground(rounded(color, 6));
+        }
+
+        @Override
+        public void onStateChanged() {
+            refreshButtons();
+        }
+
+        @Override
+        public void onDash(String js) {
+            if (dash != null && dashReady) {
+                dash.evaluateJavascript(js, null);
+            }
+        }
+
+        @Override
+        public void onLogProgress(String text) {
+            logStatus.setText(text);
+            logStatus.setTextColor(TEXT);
+        }
+
+        @Override
+        public void onLogSaved(String place, String summary) {
+            logStatus.setText("Saved: " + place);
+            logStatus.setTextColor(DIM);
+            logSummary.setText(summary);
+        }
+
+        @Override
+        public void onMessage(String text) {
+            Toast.makeText(MainActivity.this, text, Toast.LENGTH_LONG).show();
+        }
+    };
+
     // ------------------------------------------------------------------ lifecycle
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
-        workerThread = new HandlerThread("adapter");
-        workerThread.start();
-        worker = new Handler(workerThread.getLooper());
+        session = TruckSession.get(this);
         setContentView(buildUi());
         showTab(0);
-        setStatus("Not connected. Ignition ON, adapter in the port under the dash, then Connect.", DIM);
-        refreshButtons();
+        String last = session.lastSummary();
+        if (last != null) {
+            logSummary.setText(last);
+        }
+        session.setScreen(screen);
         handleWidgetIntent(getIntent());
     }
 
@@ -175,37 +165,36 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         if (dash != null) {
             dash.onResume();
         }
         dashVisible();
+        session.setScreenState(true, tab == 0);
+        TruckService.refresh(this); // on screen: the service may take the GPS type now
     }
 
     @Override
     protected void onPause() {
+        resumed = false;
         if (dash != null) {
             dash.evaluateJavascript("window.lc105&&lc105.setVisible(false)", null);
             dash.onPause();
         }
+        session.setScreenState(false, false);
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
-        stopGps();
-        LogService.stop(this);
-        RocinanteWidget.setLive(this, false, false, null, null, null, true);
+        session.setScreen(null);
         if (dash != null) {
             dash.destroy();
         }
-        worker.removeCallbacksAndMessages(null);
-        worker.post(new Runnable() {
-            @Override
-            public void run() {
-                closeSession(null);
-            }
-        });
-        workerThread.quitSafely();
+        // With auto-connect off and no log running, closing the app ends the connection as before.
+        if (!session.isAuto() && !session.isLogging() && (session.scanner() != null || session.hasLink())) {
+            session.disconnect();
+        }
         super.onDestroy();
     }
 
@@ -287,9 +276,25 @@ public class MainActivity extends Activity {
         root.addView(statusRow);
 
         connectBtn = button("Connect", v -> onConnectClicked());
-        demoBtn = button("Demo truck", v -> startDemo());
-        disconnectBtn = button("Disconnect", v -> disconnect());
+        demoBtn = button("Demo truck", v -> session.startDemo());
+        disconnectBtn = button("Disconnect", v -> session.disconnect());
         root.addView(row(connectBtn, demoBtn, disconnectBtn));
+
+        autoBox = new CheckBox(this);
+        autoBox.setText("Auto-connect: connect by itself and log every drive");
+        autoBox.setTextColor(TEXT);
+        autoBox.setChecked(session.isAuto());
+        autoBox.setOnCheckedChangeListener((b, checked) -> {
+            if (settingAutoBox) {
+                return;
+            }
+            if (checked) {
+                enableAuto();
+            } else {
+                session.setAuto(false);
+            }
+        });
+        root.addView(autoBox);
 
         String[] names = {"Live", "Codes", "Log"};
         LinearLayout tabRow = new LinearLayout(this);
@@ -350,8 +355,8 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 dashReady = true;
                 dashVisible();
-                if (scanner == null) {
-                    pushDash(null);
+                if (session.scanner() == null) {
+                    dash.evaluateJavascript("window.lc105&&lc105.update({\"conn\":\"none\"})", null);
                 }
             });
         }
@@ -372,8 +377,8 @@ public class MainActivity extends Activity {
         demoEngineOff = new CheckBox(this);
         demoEngineOff.setText("Demo truck: engine off, ignition ON");
         demoEngineOff.setTextColor(DIM);
-        demoEngineOff.setOnCheckedChangeListener((b, checked) -> worker.post(() -> {
-            DemoLink d = demo;
+        demoEngineOff.setOnCheckedChangeListener((b, checked) -> session.post(() -> {
+            DemoLink d = session.demo();
             if (d != null) {
                 d.engineOff = checked;
             }
@@ -391,12 +396,12 @@ public class MainActivity extends Activity {
     private View buildLog() {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        logButton = button("Start log", v -> toggleLog());
+        logButton = button("Start log", v -> session.toggleLog());
         shareButton = button("Share last log", v -> shareLog());
         col.addView(row(logButton, button("Summarise a saved log", v -> openLog())));
         col.addView(row(shareButton));
-        logStatus = text("Start the log before you set off and leave this screen open; "
-                + "the phone stays awake while it records. Don't use the phone while driving.", 14, DIM);
+        logStatus = text("With auto-connect on, every drive logs by itself. Or start a log here before you set off. "
+                + "It keeps recording with the screen off or another app open. Don't use the phone while driving.", 14, DIM);
         logStatus.setPadding(dp(6), dp(10), dp(6), dp(10));
         col.addView(logStatus);
         logSummary = text("", 15, TEXT);
@@ -415,55 +420,47 @@ public class MainActivity extends Activity {
             tabButtons[k].setTextColor(k == i ? 0xFF1A1205 : TEXT);
         }
         dashVisible();
-    }
-
-    private void setStatus(final String s, final int color) {
-        ui.post(() -> {
-            status.setText(s);
-            statusDot.setBackground(rounded(color, 6));
-        });
+        if (resumed) {
+            session.setScreenState(true, tab == 0);
+        }
     }
 
     private void toast(final String s) {
         ui.post(() -> Toast.makeText(MainActivity.this, s, Toast.LENGTH_LONG).show());
     }
 
+    /** Main thread. */
     private void refreshButtons() {
-        ui.post(() -> {
-            boolean on = scanner != null;
-            connectBtn.setEnabled(!on);
-            demoBtn.setEnabled(!on);
-            disconnectBtn.setEnabled(on || link != null);
-            connectBtn.setAlpha(on ? 0.4f : 1f);
-            demoBtn.setAlpha(on ? 0.4f : 1f);
-            disconnectBtn.setAlpha(on || link != null ? 1f : 0.4f);
-            demoEngineOff.setVisibility(demo != null ? View.VISIBLE : View.GONE);
-            boolean logging = log != null;
-            logButton.setText(logging ? "Stop log" : "Start log");
-            logButton.setBackground(rounded(logging ? RED : CARD_HI, 10));
-            if (logging != serviceOn) {
-                // Keeps the log and GPS going when the phone locks or another app is in front.
-                serviceOn = logging;
-                if (logging) {
-                    LogService.start(MainActivity.this);
-                } else {
-                    LogService.stop(MainActivity.this);
-                }
-            }
-            if (on || logging) {
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            } else {
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            }
-            boolean canShare = logUri != null && "content".equals(logUri.getScheme()) && !logging;
-            shareButton.setEnabled(canShare);
-            shareButton.setAlpha(canShare ? 1f : 0.4f);
-            pushWidget(true);
-        });
+        boolean on = session.scanner() != null;
+        boolean linked = session.hasLink();
+        boolean demo = session.demo() != null;
+        // With auto-connect holding the adapter, Connect wakes the engine computer straight away.
+        connectBtn.setEnabled(!on);
+        demoBtn.setEnabled(!on);
+        disconnectBtn.setEnabled(on || linked);
+        connectBtn.setAlpha(on ? 0.4f : 1f);
+        demoBtn.setAlpha(on ? 0.4f : 1f);
+        disconnectBtn.setAlpha(on || linked ? 1f : 0.4f);
+        demoEngineOff.setVisibility(demo ? View.VISIBLE : View.GONE);
+        boolean logging = session.isLogging();
+        logButton.setText(logging ? "Stop log" : "Start log");
+        logButton.setBackground(rounded(logging ? RED : CARD_HI, 10));
+        settingAutoBox = true;
+        autoBox.setChecked(session.isAuto());
+        settingAutoBox = false;
+        if (on || logging) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        Uri u = session.logUri();
+        boolean canShare = u != null && "content".equals(u.getScheme()) && !logging;
+        shareButton.setEnabled(canShare);
+        shareButton.setAlpha(canShare ? 1f : 0.4f);
     }
 
     // ------------------------------------------------------------------ home-screen widget
-    /** UI thread. The widget's Start/Stop log button opens the app with this action. */
+    /** The widget's Start/Stop log button opens the app with this action. */
     private void handleWidgetIntent(Intent i) {
         if (i == null || !RocinanteWidget.ACTION_TOGGLE_LOG.equals(i.getAction())) {
             return;
@@ -471,21 +468,20 @@ public class MainActivity extends Activity {
         i.setAction(null); // handled: don't run again if the activity is recreated
         ui.post(() -> {
             showTab(2);
-            if (log != null) {
-                worker.post(this::finishLog);
-            } else if (scanner != null) {
-                toggleLog();
+            if (session.isLogging() || session.scanner() != null) {
+                session.toggleLog();
             } else {
-                startLogRequestedMs = SystemClock.elapsedRealtime();
-                if (link == null) {
+                session.requestLogWhenConnected();
+                if (session.hasLink() && session.demo() == null) {
+                    session.wakeNow();
+                } else {
                     connectLast();
                 }
-                pushWidget(true);
             }
         });
     }
 
-    /** UI thread: connect straight to the adapter used last time, or fall back to the picker. */
+    /** Connect straight to the adapter used last time, or fall back to the picker. */
     @SuppressWarnings("MissingPermission")
     private void connectLast() {
         if (Build.VERSION.SDK_INT >= 31
@@ -504,7 +500,7 @@ public class MainActivity extends Activity {
         if (bonded != null) {
             for (BluetoothDevice d : bonded) {
                 if (d.getAddress().equals(last)) {
-                    connectTo(d);
+                    session.connect(d);
                     return;
                 }
             }
@@ -512,59 +508,117 @@ public class MainActivity extends Activity {
         onConnectClicked();
     }
 
-    /** Any thread: tell the widget what is going on. Throttled unless force. */
-    private void pushWidget(boolean force) {
-        boolean on = scanner != null;
-        boolean logging = log != null;
-        String st;
-        if (logging) {
-            long sec = (System.currentTimeMillis() - logStartMs) / 1000;
-            st = String.format(Locale.ROOT, "● Logging %d:%02d", sec / 60, sec % 60);
-        } else if (on) {
-            st = demo != null ? "Demo truck" : "Connected";
-        } else if (link != null || startLogRequestedMs != 0) {
-            st = "Connecting…";
-        } else {
-            st = "Not connected";
+    // ------------------------------------------------------------------ auto-connect
+    /** The Auto-connect box was ticked: permissions first, then switch it on. */
+    private void enableAuto() {
+        if (getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_DEVICE, "").isEmpty()) {
+            settingAutoBox = true;
+            autoBox.setChecked(false);
+            settingAutoBox = false;
+            new AlertDialog.Builder(this)
+                    .setTitle("Choose your adapter first")
+                    .setMessage("Tap Connect once and pick the OBD adapter (OBDII). Then tick Auto-connect, "
+                            + "and Rocinante OS will connect to it by itself whenever you're near the truck.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
         }
-        String readings = null, eco = null;
-        if (on) {
-            Map<String, Double> w;
-            synchronized (widgetVals) {
-                w = new HashMap<String, Double>(widgetVals);
-            }
-            readings = fmt(motion.speedKmh(), "0") + " km/h · " + fmt(w.get("rpm"), "0") + " rpm · "
-                    + fmt(w.get("coolant_c"), "0") + " °C · " + fmt(w.get("volts"), "1") + " V";
-            Double trip = economy.kmPerLitre();
-            eco = (logging ? "This log " : "Since connecting ") + (trip == null ? "–" : Economy.text(trip))
-                    + String.format(Locale.ROOT, " · %.1f km", economy.km());
+        List<String> need = basicPermissionsNeeded(true);
+        if (!need.isEmpty()) {
+            requestPermissions(need.toArray(new String[0]), REQ_AUTO_PERMISSION);
+            return;
         }
-        RocinanteWidget.setLive(this, on, logging, st, readings, eco, force);
+        finishEnablingAuto();
+    }
+
+    private void finishEnablingAuto() {
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            settingAutoBox = true;
+            autoBox.setChecked(false);
+            settingAutoBox = false;
+            toast("Auto-connect needs the Nearby devices permission to reach the adapter.");
+            return;
+        }
+        session.setAuto(true);
+        askBackgroundLocation();
+    }
+
+    /**
+     * Drives that start with the app closed (after the phone restarts, say) only get GPS speed
+     * with location allowed all the time. Asked once, with the reason first.
+     */
+    private void askBackgroundLocation() {
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (Build.VERSION.SDK_INT < 29
+                || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || p.getBoolean("askedBackgroundLocation", false)) {
+            askBatteryExemption();
+            return;
+        }
+        p.edit().putBoolean("askedBackgroundLocation", true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("GPS for drives that log by themselves")
+                .setMessage("The engine computer can't see your speed (P0500), so logs use the phone's GPS. "
+                        + "For drives that start while the app is closed, set Location to \"Allow all the time\" "
+                        + "on the next screen.")
+                .setPositiveButton("Continue", (d, w) -> requestPermissions(
+                        new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, REQ_BACKGROUND_LOCATION))
+                .setNegativeButton("Not now", (d, w) -> askBatteryExemption())
+                .show();
+    }
+
+    /** Asked once: lets auto-connect's once-a-minute check run on time while the phone sleeps. */
+    private void askBatteryExemption() {
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (pm == null || pm.isIgnoringBatteryOptimizations(getPackageName()) || p.getBoolean("askedBattery", false)) {
+            return;
+        }
+        p.edit().putBoolean("askedBattery", true).apply();
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (RuntimeException e) {
+            // no such screen on this phone
+        }
     }
 
     // ------------------------------------------------------------------ connecting
-    private void onConnectClicked() {
+    /** Permissions Connect needs; the location and notification ones are asked once only. */
+    private List<String> basicPermissionsNeeded(boolean forAuto) {
         List<String> need = new ArrayList<String>();
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
         if (Build.VERSION.SDK_INT >= 31
                 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
             need.add(Manifest.permission.BLUETOOTH_CONNECT);
         }
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
-                && !getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("askedLocation", false)) {
+                && (forAuto || !p.getBoolean("askedLocation", false))) {
             need.add(Manifest.permission.ACCESS_FINE_LOCATION);
             need.add(Manifest.permission.ACCESS_COARSE_LOCATION);
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("askedLocation", true).apply();
+            p.edit().putBoolean("askedLocation", true).apply();
         }
-        // Android 13+: the "logging" notification only shows with this. Asked once, at Connect
-        // (parked), never when a log starts.
+        // Android 13+: the "logging" notification only shows with this. Asked at Connect (parked),
+        // never when a log starts.
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                && !getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("askedNotify", false)) {
+                && (forAuto || !p.getBoolean("askedNotify", false))) {
             need.add(Manifest.permission.POST_NOTIFICATIONS);
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("askedNotify", true).apply();
+            p.edit().putBoolean("askedNotify", true).apply();
         }
+        return need;
+    }
+
+    private void onConnectClicked() {
+        List<String> need = basicPermissionsNeeded(false);
         if (!need.isEmpty()) {
             requestPermissions(need.toArray(new String[0]), REQ_BT_PERMISSION);
+            return;
+        }
+        if (session.hasLink() && session.demo() == null) {
+            session.wakeNow(); // auto-connect already holds the adapter
             return;
         }
         pickDevice();
@@ -576,7 +630,7 @@ public class MainActivity extends Activity {
         if (req == REQ_BT_PERMISSION) {
             if (Build.VERSION.SDK_INT >= 31
                     && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                setStatus("The app needs the Nearby devices permission to talk to the Bluetooth adapter.", RED);
+                screen.onStatus("The app needs the Nearby devices permission to talk to the Bluetooth adapter.", RED);
                 return;
             }
             if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
@@ -584,6 +638,10 @@ public class MainActivity extends Activity {
                         + "it will judge driving from the engine instead.");
             }
             pickDevice();
+        } else if (req == REQ_AUTO_PERMISSION) {
+            finishEnablingAuto();
+        } else if (req == REQ_BACKGROUND_LOCATION) {
+            askBatteryExemption();
         }
     }
 
@@ -592,7 +650,7 @@ public class MainActivity extends Activity {
         BluetoothManager bm = getSystemService(BluetoothManager.class);
         BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
         if (adapter == null) {
-            setStatus("This phone has no Bluetooth.", RED);
+            screen.onStatus("This phone has no Bluetooth.", RED);
             return;
         }
         if (!adapter.isEnabled()) {
@@ -622,11 +680,7 @@ public class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle("Which adapter?")
-                .setItems(labels, (dialog, which) -> {
-                    BluetoothDevice d = list.get(which);
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(PREF_DEVICE, d.getAddress()).apply();
-                    connectTo(d);
-                })
+                .setItems(labels, (dialog, which) -> session.connect(list.get(which)))
                 .setNeutralButton("Pair a new one", (d, w) -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)))
                 .show();
     }
@@ -654,153 +708,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    @SuppressWarnings("MissingPermission")
-    private void connectTo(final BluetoothDevice device) {
-        final String name = device.getName() == null ? device.getAddress() : device.getName();
-        setStatus("Connecting to " + name + "… waking the engine computer takes a few seconds.", ACCENT);
-        worker.post(() -> {
-            try {
-                Link l = BtLink.open(device);
-                startSession(l, null);
-            } catch (IOException e) {
-                startLogRequestedMs = 0;
-                setStatus(e.getMessage(), RED);
-                pushWidget(true);
-            }
-        });
-    }
-
-    private void startDemo() {
-        setStatus("Starting the demo truck…", ACCENT);
-        worker.post(() -> {
-            DemoLink d = new DemoLink(1.0, 110, System.currentTimeMillis());
-            startSession(d, d);
-        });
-    }
-
-    /** Worker thread. */
-    private void startSession(Link l, DemoLink d) {
-        link = l;
-        demo = d;
-        refreshButtons();
-        try {
-            Elm elm = new Elm(l);
-            elm.trace = (cmd, reply) -> {
-                synchronized (trace) {
-                    trace.add(">" + cmd + "\n" + reply);
-                    while (trace.size() > 400) {
-                        trace.removeFirst();
-                    }
-                }
-            };
-            Scanner s = new Scanner(elm);
-            if (d != null) {
-                s.clock = d.clock;
-            }
-            Scanner.ConnectInfo info = s.connect();
-            scanner = s;
-            if (d == null) {
-                ui.post(this::startGps);
-            }
-            latest.clear();
-            synchronized (widgetVals) {
-                widgetVals.clear();
-            }
-            economy.reset();
-            kmplNow = null;
-            liveCycle = 0;
-            errors = 0;
-            String volts = info.volts == null ? "" : String.format(Locale.ROOT, " · %.1f V", info.volts);
-            setStatus((d != null ? "Demo truck · " : "Connected · ") + info.adapter + volts + " · "
-                    + info.supported.size() + " readings", GREEN);
-            refreshButtons();
-            worker.removeCallbacks(loop);
-            worker.post(loop);
-            long asked = startLogRequestedMs;
-            startLogRequestedMs = 0;
-            if (asked != 0 && SystemClock.elapsedRealtime() - asked < 120_000) {
-                ui.post(() -> {
-                    if (log == null && scanner != null) {
-                        toggleLog();
-                    }
-                });
-            }
-        } catch (IOException e) {
-            closeSession(e.getMessage());
-        }
-    }
-
-    private void disconnect() {
-        worker.post(() -> closeSession("Disconnected."));
-    }
-
-    /** Worker thread. */
-    private void closeSession(String message) {
-        startLogRequestedMs = 0;
-        worker.removeCallbacks(loop);
-        if (log != null) {
-            finishLog();
-        }
-        scanner = null;
-        Link l = link;
-        link = null;
-        demo = null;
-        motion.update(0, null, null, null, null);
-        pushDash(null);
-        ui.post(this::stopGps);
-        if (l != null) {
-            l.close();
-        }
-        if (message != null) {
-            setStatus(message, message.equals("Disconnected.") ? DIM : RED);
-        }
-        refreshButtons();
-    }
-
-    // ------------------------------------------------------------------ polling loop
-    private final Runnable loop = new Runnable() {
-        @Override
-        public void run() {
-            Scanner s = scanner;
-            if (s == null) {
-                return;
-            }
-            try {
-                DriveLog l = log;
-                if (l != null) {
-                    Map<String, Double> vals = l.step();
-                    showLive(vals);
-                    showLogProgress(l);
-                } else if (tab == 0) {
-                    Map<String, Double> vals = s.readMany(Pids.FAST);
-                    if (liveCycle % 5 == 0) {
-                        vals.putAll(s.readMany(Pids.SLOW));
-                        vals.put("volts", s.elm().voltage());
-                    }
-                    liveCycle++;
-                    latest.putAll(vals);
-                    latest.put("fuel_lph_est", Pids.fuelRateLph(latest.get("rpm"), latest.get("map_kpa"), latest.get("iat_c"),
-                            latest.get("throttle_pct")));
-                    showLive(new HashMap<String, Double>(latest));
-                } else {
-                    worker.postDelayed(this, 300);
-                    return;
-                }
-                errors = 0;
-            } catch (IOException e) {
-                errors++;
-                if (errors >= 3) {
-                    closeSession("Lost the adapter: " + e.getMessage());
-                    return;
-                }
-                setStatus("No reply (" + e.getMessage() + "), retrying…", ACCENT);
-            }
-            if (scanner != null) {
-                worker.post(this);
-            }
-        }
-    };
-
     private static String fmt(Double v, String decimals) {
         if (v == null) {
             return "–";
@@ -808,136 +715,13 @@ public class MainActivity extends Activity {
         return "0".equals(decimals) ? String.valueOf(Math.round(v)) : String.format(Locale.ROOT, "%.1f", v);
     }
 
-    /** The phone's GPS speed if the last fix is recent; the demo truck supplies its own. */
-    private Double gpsNow() {
-        DemoLink d = demo;
-        if (d != null) {
-            return d.trueSpeedKmh();
-        }
-        if (gpsKmh < 0 || SystemClock.elapsedRealtime() - gpsAtMs > GPS_FRESH_MS) {
-            return null;
-        }
-        return gpsKmh;
-    }
-
-    /** Worker thread: work out off / idling / driving, then send it all to the 3D dashboard. */
-    private void showLive(final Map<String, Double> vals) {
-        Double gps = vals.containsKey("gps_kmh") ? vals.get("gps_kmh") : gpsNow();
-        vals.put("gps_kmh", gps);
-        motion.update(SystemClock.elapsedRealtime() / 1000.0, vals.get("rpm"), vals.get("load_pct"),
-                vals.get("speed_kmh"), gps);
-        Double lph = vals.get("fuel_lph_est");
-        economy.add(SystemClock.elapsedRealtime() / 1000.0, gps, lph);
-        kmplNow = Economy.now(gps, lph);
-        synchronized (widgetVals) {
-            for (Map.Entry<String, Double> e : vals.entrySet()) {
-                if (e.getValue() != null) {
-                    widgetVals.put(e.getKey(), e.getValue());
-                }
-            }
-        }
-        pushDash(vals);
-        pushWidget(false);
-    }
-
-    /** Send the readings to the page; null means not connected. */
-    private void pushDash(final Map<String, Double> vals) {
-        final String js;
-        try {
-            JSONObject o = new JSONObject();
-            if (vals == null || scanner == null) {
-                o.put("conn", "none");
-            } else {
-                o.put("conn", demo != null ? "demo" : "truck");
-                Motion.State st = motion.state();
-                o.put("motion", st == Motion.State.DRIVING ? "driving" : st == Motion.State.IDLE ? "idle" : "off");
-                Double sp = motion.speedKmh();
-                if (sp != null) {
-                    o.put("speed", sp.doubleValue());
-                }
-                o.put("speedSrc", motion.source());
-                Double now = kmplNow, trip = economy.kmPerLitre();
-                if (now != null) {
-                    o.put("kmpl_now", now.doubleValue());
-                }
-                if (trip != null) {
-                    o.put("kmpl_trip", trip.doubleValue());
-                }
-                o.put("trip_km", economy.km());
-                for (Map.Entry<String, Double> e : vals.entrySet()) {
-                    Double v = e.getValue();
-                    if (v != null && !v.isNaN() && !v.isInfinite()) {
-                        o.put(e.getKey(), v.doubleValue());
-                    }
-                }
-            }
-            js = "window.lc105&&lc105.update(" + o.toString() + ")";
-        } catch (JSONException e) {
-            return;
-        }
-        ui.post(() -> {
-            if (dash != null && dashReady) {
-                dash.evaluateJavascript(js, null);
-            }
-        });
-    }
-
-    // ------------------------------------------------------------------ GPS
-    private final LocationListener gpsListener = new LocationListener() {
-        @Override
-        public void onLocationChanged(Location l) {
-            if (l.hasSpeed()) {
-                gpsKmh = l.getSpeed() * 3.6;
-                gpsAtMs = SystemClock.elapsedRealtime();
-            }
-        }
-
-        @Override
-        public void onStatusChanged(String provider, int status, Bundle extras) {}
-
-        @Override
-        public void onProviderEnabled(String provider) {}
-
-        @Override
-        public void onProviderDisabled(String provider) {
-            gpsKmh = -1;
-        }
-    };
-
-    /** UI thread. GPS gives the real speed while P0500 hides it from the engine computer. */
-    @SuppressWarnings("MissingPermission")
-    private void startGps() {
-        if (gpsOn || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            return;
-        }
-        locationManager = getSystemService(LocationManager.class);
-        if (locationManager == null) {
-            return;
-        }
-        try {
-            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, gpsListener, Looper.getMainLooper());
-            gpsOn = true;
-        } catch (RuntimeException e) {
-            gpsOn = false; // no GPS on this device
-        }
-    }
-
-    /** UI thread. */
-    private void stopGps() {
-        if (gpsOn && locationManager != null) {
-            locationManager.removeUpdates(gpsListener);
-        }
-        gpsOn = false;
-        gpsKmh = -1;
-    }
-
     // ------------------------------------------------------------------ codes
-    private boolean needScanner() {
-        if (scanner == null) {
+    private Scanner needScanner() {
+        Scanner s = session.scanner();
+        if (s == null) {
             toast("Connect first (or try the demo truck).");
-            return false;
         }
-        return true;
+        return s;
     }
 
     private void showCodes(final String s) {
@@ -945,11 +729,12 @@ public class MainActivity extends Activity {
     }
 
     private void readCodes() {
-        if (!needScanner()) {
+        final Scanner scanner = needScanner();
+        if (scanner == null) {
             return;
         }
         showCodes("Reading codes…");
-        worker.post(() -> {
+        session.post(() -> {
             try {
                 Scanner.Codes c = scanner.readCodes();
                 StringBuilder sb = new StringBuilder();
@@ -988,11 +773,12 @@ public class MainActivity extends Activity {
     }
 
     private void readFreezeFrame() {
-        if (!needScanner()) {
+        final Scanner scanner = needScanner();
+        if (scanner == null) {
             return;
         }
         showCodes("Reading the freeze frame…");
-        worker.post(() -> {
+        session.post(() -> {
             try {
                 Scanner.FreezeFrame ff = scanner.readFreezeFrame();
                 if (ff == null) {
@@ -1017,13 +803,13 @@ public class MainActivity extends Activity {
     }
 
     private void readEcuInfo() {
-        if (!needScanner()) {
+        final Scanner s = needScanner();
+        if (s == null) {
             return;
         }
         showCodes("Asking the engine computer who it is…");
-        worker.post(() -> {
+        session.post(() -> {
             try {
-                Scanner s = scanner;
                 List<com.trinitheo.lc105.core.Ident.Item> items = s.readEcuInfo();
                 StringBuilder sb = new StringBuilder("ECU info\n");
                 sb.append("\nAdapter: ").append(s.adapter.isEmpty() ? "unknown" : s.adapter);
@@ -1044,7 +830,7 @@ public class MainActivity extends Activity {
     }
 
     private void confirmClear() {
-        if (!needScanner()) {
+        if (needScanner() == null) {
             return;
         }
         new AlertDialog.Builder(this)
@@ -1058,8 +844,12 @@ public class MainActivity extends Activity {
     }
 
     private void doClear() {
+        final Scanner scanner = needScanner();
+        if (scanner == null) {
+            return;
+        }
         showCodes("Clearing…");
-        worker.post(() -> {
+        session.post(() -> {
             try {
                 boolean ok = scanner.clearCodes();
                 showCodes(ok ? "Codes cleared. Tap Read codes to confirm."
@@ -1075,112 +865,25 @@ public class MainActivity extends Activity {
     }
 
     private void copyTrace() {
-        StringBuilder sb = new StringBuilder();
-        synchronized (trace) {
-            for (String s : trace) {
-                sb.append(s).append('\n');
-            }
-        }
-        if (sb.length() == 0) {
+        String t = session.traceText();
+        if (t.isEmpty()) {
             toast("Nothing yet. Connect first.");
             return;
         }
         ClipboardManager cm = getSystemService(ClipboardManager.class);
-        cm.setPrimaryClip(ClipData.newPlainText("Rocinante OS adapter trace", sb.toString()));
-        toast("Adapter trace copied (" + trace.size() + " exchanges). Paste it to Claude.");
+        cm.setPrimaryClip(ClipData.newPlainText("Rocinante OS adapter trace", t));
+        toast("Adapter trace copied (" + session.traceSize() + " exchanges). Paste it to Claude.");
     }
 
     // ------------------------------------------------------------------ drive log
-    private void toggleLog() {
-        if (log != null) {
-            worker.post(this::finishLog);
-            return;
-        }
-        if (!needScanner()) {
-            return;
-        }
-        final String name = "drive_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new Date()) + ".csv";
-        final OutputStream os;
-        try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                ContentValues v = new ContentValues();
-                v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-                v.put(MediaStore.MediaColumns.MIME_TYPE, "text/csv");
-                v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Rocinante");
-                ContentResolver cr = getContentResolver();
-                logUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
-                if (logUri == null) {
-                    throw new IOException("Android would not create the file.");
-                }
-                os = cr.openOutputStream(logUri);
-                logPlace = "Downloads/Rocinante/" + name;
-            } else {
-                File dir = new File(getExternalFilesDir(null), "logs");
-                if (!dir.isDirectory() && !dir.mkdirs()) {
-                    throw new IOException("Could not make " + dir);
-                }
-                File f = new File(dir, name);
-                os = new FileOutputStream(f);
-                logUri = Uri.fromFile(f);
-                logPlace = f.getAbsolutePath();
-            }
-        } catch (IOException e) {
-            toast("Could not start the log: " + e.getMessage());
-            return;
-        }
-        logStartMs = System.currentTimeMillis();
-        logSummary.setText("");
-        worker.post(() -> {
-            try {
-                DriveLog dl = new DriveLog(scanner, new OutputStreamWriter(os, "UTF-8"));
-                dl.gps = this::gpsNow;
-                economy.reset();
-                log = dl;
-                refreshButtons();
-            } catch (IOException | RuntimeException e) {
-                toast("Could not start the log: " + e.getMessage());
-            }
-        });
-    }
-
-    private void showLogProgress(final DriveLog l) {
-        final int rows = l.rowCount();
-        if (rows % 3 != 0) {
-            return;
-        }
-        ui.post(() -> {
-            long s = (System.currentTimeMillis() - logStartMs) / 1000;
-            logStatus.setText(String.format(Locale.ROOT, "Recording · %d:%02d · %d rows\n%s", s / 60, s % 60, rows, logPlace));
-            logStatus.setTextColor(TEXT);
-        });
-    }
-
-    /** Worker thread. */
-    private void finishLog() {
-        final DriveLog l = log;
-        log = null;
-        if (l == null) {
-            return;
-        }
-        l.close();
-        final Summary s = Summary.of(l.rows);
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString(RocinanteWidget.PREF_LAST_DRIVE, LastDrive.of(s, System.currentTimeMillis()).encode()).apply();
-        ui.post(() -> {
-            logStatus.setText("Saved: " + logPlace);
-            logStatus.setTextColor(DIM);
-            logSummary.setText(s.toText());
-        });
-        refreshButtons();
-    }
-
     private void shareLog() {
-        if (logUri == null) {
+        Uri u = session.logUri();
+        if (u == null) {
             return;
         }
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/csv");
-        send.putExtra(Intent.EXTRA_STREAM, logUri);
+        send.putExtra(Intent.EXTRA_STREAM, u);
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivity(Intent.createChooser(send, "Share drive log"));
     }
