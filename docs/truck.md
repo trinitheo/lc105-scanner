@@ -10,7 +10,9 @@
 ## Reference manuals
 
 Toyota repair manual RM619E (1FZ-FE supplement) and wiring diagram EWD342E, hosted at
-https://lc100e.github.io. Useful pages:
+https://lc100e.github.io. Every page has its own PDF: DI-28 is
+https://lc100e.github.io/pdf/rm/rm619e/m_di_0028.pdf (`dtc.manual_url`). The `codes` command and
+the app show that link and a short note of the page's key values for each code. Useful pages:
 - DI-4 pre-check, DTC check, blink codes
 - DI-16/17 DTC chart
 - DI-28 P0110 intake air temperature circuit (sensor resistance: 2–3 kΩ at 20 °C, 0.2–0.4 kΩ at 80 °C)

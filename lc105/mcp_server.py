@@ -146,7 +146,9 @@ def build(truck: Truck) -> _Server:
     @tool()
     def read_fault_codes(include_freeze_frame: bool = True) -> dict:
         """Read stored fault codes with what each means on this engine (Toyota manual RM619E), the
-        check engine light state, and the freeze frame (engine conditions when the code was set)."""
+        check engine light state, and the freeze frame (engine conditions when the code was set).
+        Each known code carries manual_note (when the ECU sets it and the key test values) and
+        manual_url (a direct link to that manual page)."""
         def go(sc: Scanner):
             res = sc.read_codes()
             if include_freeze_frame and res["codes"]:

@@ -120,6 +120,10 @@ def cmd_codes(args) -> int:
             print(f"   Check: {c['check']}")
         if c["manual_page"]:
             print(f"   Manual: RM619E {c['manual_page']}   Blink code: {c['blink_code']}")
+        if c.get("manual_note"):
+            print(f"   Manual says: {c['manual_note']}")
+        if c.get("manual_url"):
+            print(f"   Page: {c['manual_url']}")
     if ff:
         print(f"\nFreeze frame (saved when {ff['set_by']} was set):")
         for k, v in ff["values"].items():

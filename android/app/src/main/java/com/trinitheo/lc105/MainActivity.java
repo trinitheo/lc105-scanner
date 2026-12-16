@@ -34,6 +34,8 @@ import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.text.method.LinkMovementMethod;
+import android.text.util.Linkify;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -387,6 +389,9 @@ public class MainActivity extends Activity {
         codesOut = text("Read codes asks the engine computer for stored fault codes "
                 + "(it answers the Toyota KWP request 13 FF 00, not the usual mode 03).", 15, TEXT);
         codesOut.setTextIsSelectable(true);
+        // Manual page links in the codes text open in the browser when tapped.
+        codesOut.setAutoLinkMask(Linkify.WEB_URLS);
+        codesOut.setMovementMethod(LinkMovementMethod.getInstance());
         codesOut.setPadding(dp(6), dp(10), dp(6), dp(10));
         codesOut.setLineSpacing(0, 1.15f);
         col.addView(codesOut);
@@ -751,6 +756,12 @@ public class MainActivity extends Activity {
                     if (i.known) {
                         sb.append("Blink code ").append(i.blink).append(" · manual ").append(i.page).append('\n');
                         sb.append("Check: ").append(i.check).append('\n');
+                        if (!i.note.isEmpty()) {
+                            sb.append("Manual says: ").append(i.note).append('\n');
+                        }
+                        if (!i.url.isEmpty()) {
+                            sb.append("Open the page: ").append(i.url).append('\n');
+                        }
                     }
                 }
                 sb.append("\n(read with ").append(c.method).append(")");

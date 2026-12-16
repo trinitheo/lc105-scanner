@@ -73,6 +73,9 @@ public class CoreTest {
         assertTrue(Dtc.describe("P0500").known);
         assertTrue(Dtc.describe("P0110").check.contains("Y-B"));
         assertFalse(Dtc.describe("P0171").known);
+        assertEquals("https://lc100e.github.io/pdf/rm/rm619e/m_di_0056.pdf", Dtc.describe("P0500").url);
+        assertTrue(Dtc.describe("P0110").note.contains("20 °C"));
+        assertEquals("", Dtc.describe("P0171").url);
         assertNull(Dtc.decode(0, 0));
     }
 

@@ -47,11 +47,59 @@ FZ1_CODES: dict[str, tuple[str, str, str, bool, str]] = {
 }
 
 
+# What the manual page says, in short: when the ECU sets the code and the key test values.
+# Paraphrased from RM619E; open the page (manual_url) for the full procedure and wiring diagram.
+MANUAL_NOTES: dict[str, str] = {
+    "P0105": "Set when the vacuum sensor circuit is open or shorted for 0.5 s or more. Ignition ON, "
+             "engine off: VC-E2 at the ECU 4.5-5.5 V; PIM-E2 3.3-3.9 V.",
+    "P0110": "Set on an open or short for 0.5 s or more; the ECU then assumes 20 °C. Live IAT of -40 °C "
+             "means open, 140 °C or more means short. Sensor 2-3 kΩ at 20 °C, 0.2-0.4 kΩ at 80 °C. "
+             "THA-E2 at the ECU 0.5-3.4 V at 20 °C, 0.2-1.0 V at 60 °C.",
+    "P0115": "Set on an open or short in the coolant sensor circuit; the ECU then assumes 80 °C. Sensor "
+             "2-3 kΩ cool (20 °C), 0.2-0.4 kΩ hot (80 °C). THW-E2 0.5-3.4 V cool, 0.2-1.0 V hot.",
+    "P0120": "Set when the throttle sensor circuit is open or shorted for 0.5 s or more. Ignition ON: "
+             "VC 4.5-5.5 V; VTA-E2 0.3-1.0 V throttle closed, 2.7-5.2 V wide open.",
+    "P0325": "Front knock sensor: set when there is no knock signal between 1,800 and 5,200 rpm. "
+             "KNK1 at the ECU to body ground should read 1 MΩ or more (no short).",
+    "P0330": "Rear knock sensor: set when there is no knock signal between 1,800 and 5,200 rpm. "
+             "KNK2 at the ECU to body ground should read 1 MΩ or more (no short).",
+    "P0335": "Set when there is no crank sensor signal while cranking, or at 600 rpm or more. Check the "
+             "sensor's resistance (page IG-1), then the wiring to the ECU.",
+    "P0340": "Set when there is no cam sensor signal while cranking, or at 600 rpm or more. Check the "
+             "sensor's resistance (page IG-1); the wiring diagram is on DI-50.",
+    "P0500": "Set when the ECU gets no speed signal while the truck is driven out of neutral. "
+             "Ignition ON: SPD at the ECU (E14 pin 9) to body ground 9-14 V.",
+    "P0505": "Open or short in the idle control (ISC) valve circuit. Ignition ON: RSD at the ECU and "
+             "ISC valve terminal 2 to body ground 9-14 V each.",
+    "P1200": "Open or short in the fuel pump relay circuit. FPR1 at the ECU to body ground 9-14 V.",
+    "P1300": "Ignition signals between the ECU and coil No.1 (cylinders 1 and 6). Coils unplugged, "
+             "ignition ON: IGF1 4.5-5.5 V; IGT1 between 0.1 and 4.5 V; coil terminal 1 9-14 V.",
+    "P1310": "Ignition signals between the ECU and coil No.2 (cylinders 2 and 5). Coils unplugged, "
+             "ignition ON: IGF1 4.5-5.5 V; IGT2 between 0.1 and 4.5 V; coil terminal 1 9-14 V.",
+    "P1320": "Ignition signals between the ECU and coil No.3 (cylinders 3 and 4). Coils unplugged, "
+             "ignition ON: IGF1 4.5-5.5 V; IGT3 between 0.1 and 4.5 V; coil terminal 1 9-14 V.",
+    "P1335": "Set when there is no crank sensor signal at 1,000 rpm or more. Checks and wiring are "
+             "the same as P0335 (DI-50).",
+}
+
+# Each RM619E page is a PDF on the lc100e.github.io manual site; DI-28 -> m_di_0028.pdf.
+MANUAL_BASE = "https://lc100e.github.io/pdf/rm/rm619e/"
+
+
+def manual_url(page: str) -> str:
+    """'DI-28' -> the direct link to that page of RM619E. Empty for an empty page."""
+    if not page:
+        return ""
+    section, num = page.split("-")
+    return f"{MANUAL_BASE}m_{section.lower()}_{int(num):04d}.pdf"
+
+
 def describe(code: str) -> dict:
     if code in FZ1_CODES:
         blink, what, where, mil, page = FZ1_CODES[code]
         return {"code": code, "meaning": what, "check": where, "lights_chk_eng": mil,
-                "blink_code": blink, "manual_page": page, "known_for_this_engine": True}
+                "blink_code": blink, "manual_page": page, "manual_url": manual_url(page),
+                "manual_note": MANUAL_NOTES.get(code, ""), "known_for_this_engine": True}
     return {"code": code, "meaning": "Not in the 1FZ-FE chart; look up the generic meaning",
             "check": "", "lights_chk_eng": None, "blink_code": "", "manual_page": "",
-            "known_for_this_engine": False}
+            "manual_url": "", "manual_note": "", "known_for_this_engine": False}

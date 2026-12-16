@@ -129,3 +129,13 @@ def test_fuel_cut_on_closed_throttle_above_idle():
     assert pids.fuel_rate_lph(2400, 40, 36, throttle_pct=30.0) > 0
     # Warm idle (throttle shut, below the cut rpm) is still estimated.
     assert pids.fuel_rate_lph(800, 25, 36, throttle_pct=11.8) > 0
+
+
+def test_every_known_code_has_a_manual_note_and_page_link():
+    from lc105 import dtc
+    for code, entry in dtc.FZ1_CODES.items():
+        d = dtc.describe(code)
+        assert d["manual_note"], code
+        assert d["manual_url"] == dtc.MANUAL_BASE + "m_di_" + entry[4].split("-")[1].zfill(4) + ".pdf"
+    assert dtc.describe("P0500")["manual_url"] == "https://lc100e.github.io/pdf/rm/rm619e/m_di_0056.pdf"
+    assert dtc.describe("P0171")["manual_url"] == ""
